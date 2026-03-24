@@ -19,7 +19,6 @@ dnspython==2.8.0
 ecdsa==0.19.1
 email-validator==2.3.0
 emergentintegrations==0.1.0
-faiss-cpu==1.7.4
 fastapi==0.110.1
 fastuuid==0.14.0
 filelock==3.24.3
@@ -62,7 +61,6 @@ motor==3.3.1
 multidict==6.7.1
 mypy==1.19.1
 mypy_extensions==1.1.0
-numpy==1.26.4
 oauthlib==3.3.1
 openai==1.99.9
 packaging==26.0

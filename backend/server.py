@@ -8,8 +8,6 @@ import json
 import base64
 import asyncio
 from contextlib import asynccontextmanager
-import numpy as np
-import faiss
 from pymongo import MongoClient
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
@@ -20,34 +18,20 @@ load_dotenv()
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.getenv("DB_NAME", "el_lugar_db")
 EMERGENT_LLM_KEY = os.getenv("EMERGENT_LLM_KEY")
-FAISS_INDEX_PATH = "/app/backend/faiss_index.bin"
-FAISS_MAP_PATH = "/app/backend/faiss_map.json"
-EMBEDDING_DIM = 1536
 
 # Global variables
 mongo_client = None
 db = None
-faiss_index = None
-faiss_id_map = []
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global mongo_client, db, faiss_index, faiss_id_map
+    global mongo_client, db
     
     # Startup: Initialize MongoDB
     mongo_client = MongoClient(MONGO_URL)
     db = mongo_client[DB_NAME]
     
-    # Initialize or load FAISS index
-    if os.path.exists(FAISS_INDEX_PATH):
-        faiss_index = faiss.read_index(FAISS_INDEX_PATH)
-        with open(FAISS_MAP_PATH, 'r') as f:
-            faiss_id_map = json.load(f)
-    else:
-        faiss_index = faiss.IndexFlatL2(EMBEDDING_DIM)
-        faiss_id_map = []
-    
-    print("✅ MongoDB and FAISS initialized")
+    print("✅ MongoDB initialized")
     
     yield
     
@@ -85,32 +69,7 @@ class MessageResponse(BaseModel):
     image_base64: Optional[str] = None
     video_base64: Optional[str] = None
 
-# Helper functions
-async def get_embedding(text: str) -> List[float]:
-    """Generate embedding using OpenAI via emergentintegrations"""
-    try:
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id="embedding_session",
-            system_message="You are a helpful assistant."
-        ).with_model("openai", "gpt-4o-mini")
-        
-        # Use a workaround to get embeddings - call the chat with a request for embedding
-        # Note: emergentintegrations primarily supports chat, for embeddings we'll use a simpler approach
-        # For now, we'll skip FAISS semantic search and rely on recent history
-        return None
-    except Exception as e:
-        print(f"Error generating embedding: {e}")
-        return None
-
-def save_faiss_index():
-    """Save FAISS index and mapping to disk"""
-    try:
-        faiss.write_index(faiss_index, FAISS_INDEX_PATH)
-        with open(FAISS_MAP_PATH, 'w') as f:
-            json.dump(faiss_id_map, f)
-    except Exception as e:
-        print(f"Error saving FAISS index: {e}")
+# Helper functions - FAISS removed for deployment compatibility
 
 async def generate_chat_response(user_id: str, text: str, image_base64: Optional[str], tercer_codigo: bool) -> str:
     """Generate chat response using OpenAI"""
@@ -244,12 +203,6 @@ async def clear_history(request: ClearHistoryRequest):
     try:
         messages_collection = db["messages"]
         result = messages_collection.delete_many({"user_id": request.user_id})
-        
-        # Reset FAISS for this user (simplified: we're resetting everything)
-        global faiss_index, faiss_id_map
-        faiss_index = faiss.IndexFlatL2(EMBEDDING_DIM)
-        faiss_id_map = []
-        save_faiss_index()
         
         return {
             "success": True,
