@@ -48,6 +48,7 @@ export default function ChatScreen() {
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const [tercerCodigo, setTercerCodigo] = useState(false);
+  const [modoIntimo, setModoIntimo] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
   const [backupLoading, setBackupLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
@@ -274,6 +275,7 @@ export default function ChatScreen() {
           user_id: userId,
           text: textToSend,
           tercer_codigo: tercerCodigo,
+          modo_intimo: modoIntimo,
           image_base64: imageToSend,
           video_base64: videoToSend,
         }),
@@ -607,6 +609,22 @@ export default function ChatScreen() {
                 <Text style={styles.sidebarButtonText}>⚡ Tercer Código</Text>
               </TouchableOpacity>
 
+              <TouchableOpacity
+                style={[styles.sidebarButton, modoIntimo && styles.intimoActiveBox]}
+                onPress={() => {
+                  setModoIntimo(!modoIntimo);
+                }}
+              >
+                <Ionicons
+                  name={modoIntimo ? 'heart' : 'heart-outline'}
+                  size={24}
+                  color={modoIntimo ? '#e64980' : '#4dabf7'}
+                />
+                <Text style={[styles.sidebarButtonText, modoIntimo && styles.intimoActiveText]}>
+                  {modoIntimo ? '🔥 Modo Íntimo ON' : '💋 Modo Íntimo'}
+                </Text>
+              </TouchableOpacity>
+
               <View style={styles.divider} />
               <Text style={styles.sectionTitle}>💾 Respaldo de Datos</Text>
 
@@ -938,5 +956,14 @@ const styles = StyleSheet.create({
   },
   setupEncryptionButton: {
     backgroundColor: '#e7f5ff',
+  },
+  intimoActiveBox: {
+    backgroundColor: '#ffe0f0',
+    borderWidth: 2,
+    borderColor: '#e64980',
+  },
+  intimoActiveText: {
+    color: '#e64980',
+    fontWeight: 'bold',
   },
 });
