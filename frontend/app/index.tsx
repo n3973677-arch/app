@@ -161,7 +161,7 @@ export default function ChatScreen() {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.7,
+        quality: 0.2,  // MUY baja calidad para reducir tamaño
         base64: true,
       });
 
@@ -209,7 +209,7 @@ export default function ChatScreen() {
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.7,
+        quality: 0.2,  // MUY baja calidad
         base64: true,
       });
 
