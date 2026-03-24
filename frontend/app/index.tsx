@@ -42,6 +42,7 @@ interface Message {
 }
 
 export default function ChatScreen() {
+  const router = useRouter();
   const [userId, setUserId] = useState<string>('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
@@ -52,7 +53,14 @@ export default function ChatScreen() {
   const [exportLoading, setExportLoading] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null);
+  const [encryptionKey, setEncryptionKey] = useState<string | null>(null);
+  const [isEncrypted, setIsEncrypted] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
+
+  // Check encryption setup on mount
+  useEffect(() => {
+    checkEncryptionSetup();
+  }, []);
 
   // Initialize user ID
   useEffect(() => {
@@ -61,10 +69,29 @@ export default function ChatScreen() {
 
   // Load history when user ID is set
   useEffect(() => {
-    if (userId) {
+    if (userId && encryptionKey !== undefined) {
       loadHistory();
     }
-  }, [userId]);
+  }, [userId, encryptionKey]);
+
+  const checkEncryptionSetup = async () => {
+    try {
+      const setupDone = await isEncryptionSetup();
+      if (setupDone) {
+        const key = await getEncryptionKey();
+        setEncryptionKey(key);
+        setIsEncrypted(true);
+      } else {
+        // No encryption setup, continue without encryption
+        setEncryptionKey(null);
+        setIsEncrypted(false);
+      }
+    } catch (error) {
+      console.error('Error checking encryption:', error);
+      setEncryptionKey(null);
+      setIsEncrypted(false);
+    }
+  };
 
   const initializeUser = async () => {
     try {
@@ -83,8 +110,38 @@ export default function ChatScreen() {
     try {
       const response = await fetch(`${BACKEND_URL}/api/history/${userId}`);
       const data = await response.json();
+      
       if (data.messages) {
-        setMessages(data.messages);
+        // Decrypt messages if encryption is enabled
+        if (isEncrypted && encryptionKey) {
+          try {
+            const decryptedMessages = data.messages.map((msg: Message) => {
+              try {
+                return {
+                  ...msg,
+                  content: msg.content ? decryptText(msg.content, encryptionKey) : '',
+                  image_base64: msg.image_base64 ? decryptBase64(msg.image_base64, encryptionKey) : undefined,
+                  video_base64: msg.video_base64 ? decryptBase64(msg.video_base64, encryptionKey) : undefined,
+                };
+              } catch (decryptError) {
+                console.error('Error decrypting message:', decryptError);
+                return {
+                  ...msg,
+                  content: '🔒 [Mensaje encriptado - error al desencriptar]',
+                };
+              }
+            });
+            setMessages(decryptedMessages);
+          } catch (error) {
+            console.error('Error decrypting history:', error);
+            Alert.alert(
+              '🔒 Error de Desencriptación',
+              'No se pudieron desencriptar algunos mensajes. Esto puede ocurrir si cambiaste tu contraseña.'
+            );
+          }
+        } else {
+          setMessages(data.messages);
+        }
       }
     } catch (error) {
       console.error('Error loading history:', error);
@@ -167,6 +224,32 @@ export default function ChatScreen() {
   const sendMessage = async () => {
     if (!inputText.trim() && !selectedImage && !selectedVideo) return;
 
+    // Prepare data for encryption/sending
+    let textToSend = inputText;
+    let imageToSend = selectedImage;
+    let videoToSend = selectedVideo;
+
+    // Encrypt if encryption is enabled
+    if (isEncrypted && encryptionKey) {
+      try {
+        if (inputText) {
+          textToSend = encryptText(inputText, encryptionKey);
+        }
+        if (selectedImage) {
+          imageToSend = encryptBase64(selectedImage, encryptionKey);
+        }
+        if (selectedVideo) {
+          videoToSend = encryptBase64(selectedVideo, encryptionKey);
+        }
+      } catch (error) {
+        console.error('Error encrypting data:', error);
+        Alert.alert('Error', 'No se pudo encriptar el mensaje');
+        setLoading(false);
+        return;
+      }
+    }
+
+    // Display original (unencrypted) message to user
     const userMessage: Message = {
       role: 'user',
       content: inputText,
@@ -177,8 +260,6 @@ export default function ChatScreen() {
 
     setMessages(prev => [...prev, userMessage]);
     setInputText('');
-    const tempImage = selectedImage;
-    const tempVideo = selectedVideo;
     setSelectedImage(null);
     setSelectedVideo(null);
     setLoading(true);
@@ -191,19 +272,30 @@ export default function ChatScreen() {
         },
         body: JSON.stringify({
           user_id: userId,
-          text: inputText,
+          text: textToSend,
           tercer_codigo: tercerCodigo,
-          image_base64: tempImage,
-          video_base64: tempVideo,
+          image_base64: imageToSend,
+          video_base64: videoToSend,
         }),
       });
 
       const data = await response.json();
       
       if (data.content) {
+        // Decrypt response if encryption is enabled
+        let responseContent = data.content;
+        if (isEncrypted && encryptionKey) {
+          try {
+            responseContent = decryptText(data.content, encryptionKey);
+          } catch (decryptError) {
+            console.error('Error decrypting response:', decryptError);
+            responseContent = '🔒 [Respuesta encriptada - error al desencriptar]';
+          }
+        }
+
         setMessages(prev => [...prev, {
           role: 'assistant',
-          content: data.content,
+          content: responseContent,
           timestamp: data.timestamp,
         }]);
       }
@@ -475,6 +567,31 @@ export default function ChatScreen() {
           >
             <View style={styles.sidebar}>
               <Text style={styles.sidebarTitle}>⚙️ Sistema</Text>
+              
+              {/* Encryption Status */}
+              <View style={[styles.sidebarButton, isEncrypted ? styles.encryptedBox : styles.unencryptedBox]}>
+                <Ionicons
+                  name={isEncrypted ? 'shield-checkmark' : 'shield-outline'}
+                  size={24}
+                  color={isEncrypted ? '#51cf66' : '#ff6b6b'}
+                />
+                <Text style={styles.sidebarButtonText}>
+                  {isEncrypted ? '🔒 E2E Activa' : '🔓 Sin Encriptar'}
+                </Text>
+              </View>
+
+              {!isEncrypted && (
+                <TouchableOpacity
+                  style={[styles.sidebarButton, styles.setupEncryptionButton]}
+                  onPress={() => {
+                    setShowSidebar(false);
+                    router.push('/setup-encryption');
+                  }}
+                >
+                  <Ionicons name="lock-closed" size={24} color="#4dabf7" />
+                  <Text style={styles.sidebarButtonText}>🔐 Activar E2E</Text>
+                </TouchableOpacity>
+              )}
               
               <TouchableOpacity
                 style={styles.sidebarButton}
@@ -808,5 +925,18 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     color: '#fff',
+  },
+  encryptedBox: {
+    backgroundColor: '#d3f9d8',
+    borderWidth: 2,
+    borderColor: '#51cf66',
+  },
+  unencryptedBox: {
+    backgroundColor: '#ffe5e5',
+    borderWidth: 2,
+    borderColor: '#ff6b6b',
+  },
+  setupEncryptionButton: {
+    backgroundColor: '#e7f5ff',
   },
 });
