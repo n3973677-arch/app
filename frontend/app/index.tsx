@@ -20,6 +20,15 @@ import * as ImagePicker from 'expo-image-picker';
 import { Video } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
+import { useRouter } from 'expo-router';
+import {
+  isEncryptionSetup,
+  getEncryptionKey,
+  encryptText,
+  decryptText,
+  encryptBase64,
+  decryptBase64,
+} from '../utils/encryption';
 
 const BACKEND_URL = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
 const { width } = Dimensions.get('window');
