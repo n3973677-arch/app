@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pymongo import MongoClient
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+from emergentintegrations.llm.openai.image_generation import OpenAIImageGeneration
 
 load_dotenv()
 
@@ -72,6 +73,17 @@ class MessageResponse(BaseModel):
 class ExportRequest(BaseModel):
     user_id: str
     format: str = "json"  # json or txt
+
+class ImageGenerationRequest(BaseModel):
+    prompt: str
+    user_id: str
+    number_of_images: int = 1
+
+class VideoGenerationRequest(BaseModel):
+    prompt: str
+    user_id: str
+    duration: int = 5  # seconds
+    image_base64: Optional[str] = None  # For image-to-video
 
 # Helper functions - FAISS removed for deployment compatibility
 
@@ -323,12 +335,68 @@ async def list_backups(user_id: str):
         print(f"Error listing backups: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@app.post("/api/generate-image")
+async def generate_image(request: ImageGenerationRequest):
+    """Generate image using OpenAI DALL-E via emergentintegrations"""
+    try:
+        # Initialize image generator
+        image_gen = OpenAIImageGeneration(api_key=EMERGENT_LLM_KEY)
+        
+        # Generate images (can take up to 1 minute)
+        images = await image_gen.generate_images(
+            prompt=request.prompt,
+            model="gpt-image-1",  # Latest OpenAI image model
+            number_of_images=request.number_of_images
+        )
+        
+        if not images or len(images) == 0:
+            raise HTTPException(status_code=500, detail="No se pudo generar la imagen")
+        
+        # Convert to base64
+        image_base64 = base64.b64encode(images[0]).decode('utf-8')
+        
+        # Save to messages collection
+        messages_collection = db["messages"]
+        message = {
+            "user_id": request.user_id,
+            "role": "assistant",
+            "content": f"🎨 Imagen generada con IA: '{request.prompt}'",
+            "timestamp": datetime.now().isoformat(),
+            "image_base64": image_base64,
+            "video_base64": None,
+            "generated": True
+        }
+        messages_collection.insert_one(message)
+        
+        return {
+            "success": True,
+            "image_base64": image_base64,
+            "prompt": request.prompt,
+            "message": "Imagen generada exitosamente"
+        }
+        
+    except Exception as e:
+        print(f"Error generating image: {e}")
+        raise HTTPException(status_code=500, detail=f"Error al generar imagen: {str(e)}")
+
+@app.post("/api/generate-video")
+async def generate_video(request: VideoGenerationRequest):
+    """Generate video - Requires RunwayML API key"""
+    # Note: This would require a separate RunwayML API integration
+    # For now, return a message that it's not available
+    return {
+        "success": False,
+        "message": "La generación de video requiere una API key de RunwayML. Contacta al desarrollador para habilitarla.",
+        "info": "RunwayML Gen-4.5 puede generar videos de 2-10 segundos desde texto o imágenes."
+    }
+
 @app.get("/api/")
 async def root():
     return {
         "app": "El Lugar SaaS",
-        "version": "1.0",
-        "status": "running"
+        "version": "2.0",
+        "status": "running",
+        "features": ["chat", "image_upload", "video_upload", "image_generation", "backup", "export"]
     }
 
 if __name__ == "__main__":

@@ -41,6 +41,9 @@ export default function ChatScreen() {
   const [showSidebar, setShowSidebar] = useState(false);
   const [backupLoading, setBackupLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
+  const [showImagePrompt, setShowImagePrompt] = useState(false);
+  const [imagePrompt, setImagePrompt] = useState('');
+  const [generatingImage, setGeneratingImage] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -430,6 +433,13 @@ export default function ChatScreen() {
             <TouchableOpacity style={styles.mediaButton} onPress={pickVideo}>
               <Ionicons name="videocam" size={24} color="#4dabf7" />
             </TouchableOpacity>
+            <TouchableOpacity 
+              style={[styles.mediaButton, styles.generateButton]} 
+              onPress={() => setShowImagePrompt(true)}
+              disabled={generatingImage}
+            >
+              <Ionicons name="sparkles" size={24} color="#9775fa" />
+            </TouchableOpacity>
           </View>
           
           <View style={styles.inputRow}>
@@ -529,6 +539,61 @@ export default function ChatScreen() {
               >
                 <Text style={styles.closeButtonText}>Cerrar</Text>
               </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Image Generation Prompt Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showImagePrompt}
+          onRequestClose={() => setShowImagePrompt(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowImagePrompt(false)}
+          >
+            <View style={styles.promptModal} onStartShouldSetResponder={() => true}>
+              <Text style={styles.promptTitle}>🎨 Generar Imagen con IA</Text>
+              <Text style={styles.promptSubtitle}>
+                Describe la imagen que quieres crear (sin restricciones)
+              </Text>
+              
+              <TextInput
+                style={styles.promptInput}
+                value={imagePrompt}
+                onChangeText={setImagePrompt}
+                placeholder="Ej: Un dragón volando sobre una ciudad cyberpunk..."
+                placeholderTextColor="#999"
+                multiline
+                numberOfLines={4}
+                maxLength={500}
+              />
+
+              <View style={styles.promptButtons}>
+                <TouchableOpacity
+                  style={[styles.promptButton, styles.cancelButton]}
+                  onPress={() => {
+                    setShowImagePrompt(false);
+                    setImagePrompt('');
+                  }}
+                >
+                  <Text style={styles.cancelButtonText}>Cancelar</Text>
+                </TouchableOpacity>
+                
+                <TouchableOpacity
+                  style={[styles.promptButton, styles.generateButtonFull]}
+                  onPress={generateImage}
+                  disabled={!imagePrompt.trim() || generatingImage}
+                >
+                  <Ionicons name="sparkles" size={20} color="#fff" />
+                  <Text style={styles.generateButtonText}>
+                    {generatingImage ? 'Generando...' : 'Generar'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
             </View>
           </TouchableOpacity>
         </Modal>
@@ -693,6 +758,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#f8f9fa',
     borderRadius: 8,
   },
+  generateButton: {
+    backgroundColor: '#f3e5ff',
+  },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -799,5 +867,61 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     color: '#fff',
+  },
+  promptModal: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '70%',
+  },
+  promptTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 8,
+    color: '#333',
+  },
+  promptSubtitle: {
+    fontSize: 14,
+    color: '#666',
+    marginBottom: 16,
+  },
+  promptInput: {
+    backgroundColor: '#f8f9fa',
+    borderRadius: 12,
+    padding: 16,
+    fontSize: 16,
+    minHeight: 120,
+    textAlignVertical: 'top',
+    marginBottom: 16,
+  },
+  promptButtons: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  promptButton: {
+    flex: 1,
+    flexDirection: 'row',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cancelButton: {
+    backgroundColor: '#f8f9fa',
+  },
+  cancelButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#666',
+  },
+  generateButtonFull: {
+    backgroundColor: '#9775fa',
+  },
+  generateButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#fff',
+    marginLeft: 8,
   },
 });
