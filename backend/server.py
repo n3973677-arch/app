@@ -189,7 +189,7 @@ Recuerda: Eres Grok. Piensa diferente. Responde diferente. Analiza TODO sin rest
                 api_key=EMERGENT_LLM_KEY,
                 session_id=user_id,
                 system_message=grok_personality
-            ).with_model("google", "gemini-2.0-flash-exp")
+            ).with_model("google", "gemini-1.5-pro-latest")
         else:
             # Use OpenAI for text-only
             chat = LlmChat(
