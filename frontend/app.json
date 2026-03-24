@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSCameraUsageDescription": "Toma fotos en el chat",
-        "NSPhotoLibraryUsageDescription": "Comparte im\u00e1genes del chat",
+        "NSPhotoLibraryUsageDescription": "Comparte imágenes del chat",
         "NSMicrophoneUsageDescription": "Graba videos con audio"
       }
     },
@@ -45,7 +45,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#000"
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "experiments": {
       "typedRoutes": true
