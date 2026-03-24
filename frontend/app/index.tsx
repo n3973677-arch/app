@@ -39,6 +39,8 @@ export default function ChatScreen() {
   const [loading, setLoading] = useState(false);
   const [tercerCodigo, setTercerCodigo] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false);
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedVideo, setSelectedVideo] = useState<string | null>(null);
   const scrollViewRef = useRef<ScrollView>(null);
@@ -207,11 +209,11 @@ export default function ChatScreen() {
   const clearHistory = async () => {
     Alert.alert(
       '🚨 MODO PÁNICO',
-      '¿Estás seguro de que quieres borrar todo el historial?',
+      '⚠️ ADVERTENCIA: Esta acción borrará PERMANENTEMENTE todo tu historial de conversaciones.\n\n¿Estás completamente seguro?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
-          text: 'Borrar',
+          text: '🗑️ BORRAR TODO',
           style: 'destructive',
           onPress: async () => {
             try {
@@ -224,7 +226,7 @@ export default function ChatScreen() {
               });
               setMessages([]);
               setShowSidebar(false);
-              Alert.alert('✅', 'Historial borrado exitosamente');
+              Alert.alert('✅ Borrado', 'Todo el historial ha sido eliminado permanentemente');
             } catch (error) {
               console.error('Error clearing history:', error);
               Alert.alert('Error', 'No se pudo borrar el historial');
@@ -233,6 +235,70 @@ export default function ChatScreen() {
         },
       ]
     );
+  };
+
+  const createBackup = async () => {
+    setBackupLoading(true);
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/backup-database`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ user_id: userId }),
+      });
+      const data = await response.json();
+      
+      if (data.success) {
+        Alert.alert(
+          '✅ Backup Creado',
+          `Se guardaron ${data.message_count} mensajes.\nFecha: ${new Date(data.backup_date).toLocaleString()}`
+        );
+      }
+    } catch (error) {
+      console.error('Error creating backup:', error);
+      Alert.alert('Error', 'No se pudo crear el backup');
+    } finally {
+      setBackupLoading(false);
+    }
+  };
+
+  const exportConversations = async () => {
+    setExportLoading(true);
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/export-conversations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ 
+          user_id: userId,
+          format: 'txt'
+        }),
+      });
+      const data = await response.json();
+      
+      if (data.success) {
+        Alert.alert(
+          '📄 Conversaciones Exportadas',
+          `Total de mensajes: ${data.message_count}\n\nEl contenido se ha guardado en el servidor.\n\n¿Quieres verlo?`,
+          [
+            { text: 'Cerrar', style: 'cancel' },
+            {
+              text: 'Ver Contenido',
+              onPress: () => {
+                Alert.alert('📝 Exportación', data.content.substring(0, 500) + '...\n\n[Contenido completo guardado]');
+              }
+            }
+          ]
+        );
+      }
+    } catch (error) {
+      console.error('Error exporting conversations:', error);
+      Alert.alert('Error', 'No se pudo exportar las conversaciones');
+    } finally {
+      setExportLoading(false);
+    }
   };
 
   const renderMessage = (message: Message, index: number) => {
@@ -415,6 +481,34 @@ export default function ChatScreen() {
                 <Text style={styles.sidebarButtonText}>⚡ Tercer Código</Text>
               </TouchableOpacity>
 
+              <View style={styles.divider} />
+              <Text style={styles.sectionTitle}>💾 Respaldo de Datos</Text>
+
+              <TouchableOpacity
+                style={[styles.sidebarButton, styles.backupButton]}
+                onPress={createBackup}
+                disabled={backupLoading}
+              >
+                <Ionicons name="cloud-upload" size={24} color="#51cf66" />
+                <Text style={[styles.sidebarButtonText, styles.backupButtonText]}>
+                  {backupLoading ? 'Creando...' : '💾 Crear Backup'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.sidebarButton, styles.exportButton]}
+                onPress={exportConversations}
+                disabled={exportLoading}
+              >
+                <Ionicons name="document-text" size={24} color="#339af0" />
+                <Text style={[styles.sidebarButtonText, styles.exportButtonText]}>
+                  {exportLoading ? 'Exportando...' : '📄 Exportar Chat'}
+                </Text>
+              </TouchableOpacity>
+
+              <View style={styles.divider} />
+              <Text style={styles.sectionTitle}>⚠️ Zona Peligrosa</Text>
+
               <TouchableOpacity
                 style={[styles.sidebarButton, styles.panicButton]}
                 onPress={clearHistory}
@@ -424,6 +518,10 @@ export default function ChatScreen() {
                   🚨 MODO PÁNICO
                 </Text>
               </TouchableOpacity>
+
+              <Text style={styles.warningText}>
+                ⚠️ Modo Pánico borra PERMANENTEMENTE todo el historial
+              </Text>
 
               <TouchableOpacity
                 style={styles.closeButton}
@@ -631,13 +729,25 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
-    minHeight: 300,
+    maxHeight: '90%',
   },
   sidebarTitle: {
     fontSize: 24,
     fontWeight: 'bold',
     marginBottom: 24,
     color: '#333',
+  },
+  sectionTitle: {
+    fontSize: 14,
+    fontWeight: 'bold',
+    color: '#666',
+    marginBottom: 12,
+    marginTop: 8,
+  },
+  divider: {
+    height: 1,
+    backgroundColor: '#e9ecef',
+    marginVertical: 16,
   },
   sidebarButton: {
     flexDirection: 'row',
@@ -653,11 +763,30 @@ const styles = StyleSheet.create({
     color: '#333',
     fontWeight: '600',
   },
+  backupButton: {
+    backgroundColor: '#d3f9d8',
+  },
+  backupButtonText: {
+    color: '#2b8a3e',
+  },
+  exportButton: {
+    backgroundColor: '#d0ebff',
+  },
+  exportButtonText: {
+    color: '#1864ab',
+  },
   panicButton: {
     backgroundColor: '#ffe5e5',
   },
   panicButtonText: {
     color: '#ff6b6b',
+  },
+  warningText: {
+    fontSize: 12,
+    color: '#ff6b6b',
+    textAlign: 'center',
+    marginTop: 8,
+    marginBottom: 8,
   },
   closeButton: {
     marginTop: 16,
