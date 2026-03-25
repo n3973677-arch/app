@@ -13,10 +13,13 @@ import {
   Image,
   Modal,
   Dimensions,
+  Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
+import * as Speech from 'expo-speech';
 import { Video } from 'expo-av';
 import { Ionicons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
@@ -39,6 +42,20 @@ interface Message {
   timestamp: string;
   image_base64?: string;
   video_base64?: string;
+  sources?: string[];
+}
+
+interface Personality {
+  id: string;
+  name: string;
+  emoji: string;
+  description: string;
+}
+
+interface Memory {
+  fact: string;
+  category: string;
+  created_at: string;
 }
 
 export default function ChatScreen() {
@@ -58,20 +75,37 @@ export default function ChatScreen() {
   const [isEncrypted, setIsEncrypted] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
 
+  // Premium Features State
+  const [personalities, setPersonalities] = useState<Personality[]>([]);
+  const [activePersonality, setActivePersonality] = useState('grok');
+  const [showPersonalityModal, setShowPersonalityModal] = useState(false);
+  const [useMemory, setUseMemory] = useState(true);
+  const [useInternet, setUseInternet] = useState(false);
+  const [braveApiKey, setBraveApiKey] = useState('');
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [showMemoriesModal, setShowMemoriesModal] = useState(false);
+  const [selectedDocument, setSelectedDocument] = useState<string | null>(null);
+  const [documentText, setDocumentText] = useState<string | null>(null);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+
   // Check encryption setup on mount
   useEffect(() => {
     checkEncryptionSetup();
   }, []);
 
-  // Initialize user ID
+  // Initialize user ID and load personalities
   useEffect(() => {
     initializeUser();
+    loadPersonalities();
   }, []);
 
-  // Load history when user ID is set
+  // Load history and settings when user ID is set
   useEffect(() => {
     if (userId && encryptionKey !== undefined) {
       loadHistory();
+      loadUserSettings();
     }
   }, [userId, encryptionKey]);
 
@@ -83,7 +117,6 @@ export default function ChatScreen() {
         setEncryptionKey(key);
         setIsEncrypted(true);
       } else {
-        // No encryption setup, continue without encryption
         setEncryptionKey(null);
         setIsEncrypted(false);
       }
@@ -107,13 +140,99 @@ export default function ChatScreen() {
     }
   };
 
+  const loadPersonalities = async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/personalities`);
+      const data = await response.json();
+      if (data.personalities) {
+        setPersonalities(data.personalities);
+      }
+    } catch (error) {
+      console.error('Error loading personalities:', error);
+    }
+  };
+
+  const loadUserSettings = async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/settings/${userId}`);
+      const data = await response.json();
+      if (data.active_personality) {
+        setActivePersonality(data.active_personality);
+      }
+      if (data.brave_api_key) {
+        setBraveApiKey(data.brave_api_key);
+      }
+      if (data.memory_enabled !== undefined) {
+        setUseMemory(data.memory_enabled);
+      }
+    } catch (error) {
+      console.error('Error loading settings:', error);
+    }
+  };
+
+  const saveUserSettings = async () => {
+    try {
+      await fetch(`${BACKEND_URL}/api/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: userId,
+          active_personality: activePersonality,
+          brave_api_key: braveApiKey,
+          memory_enabled: useMemory,
+        }),
+      });
+      Alert.alert('✅ Guardado', 'Configuración guardada correctamente');
+      setShowSettingsModal(false);
+    } catch (error) {
+      console.error('Error saving settings:', error);
+      Alert.alert('Error', 'No se pudo guardar la configuración');
+    }
+  };
+
+  const loadMemories = async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/memories/${userId}`);
+      const data = await response.json();
+      if (data.memories) {
+        setMemories(data.memories);
+      }
+    } catch (error) {
+      console.error('Error loading memories:', error);
+    }
+  };
+
+  const clearMemories = async () => {
+    Alert.alert(
+      '🧠 Borrar Memorias',
+      '¿Estás seguro de que quieres borrar todas las memorias?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Borrar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await fetch(`${BACKEND_URL}/api/memories/${userId}`, {
+                method: 'DELETE',
+              });
+              setMemories([]);
+              Alert.alert('✅', 'Memorias borradas');
+            } catch (error) {
+              Alert.alert('Error', 'No se pudieron borrar las memorias');
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const loadHistory = async () => {
     try {
       const response = await fetch(`${BACKEND_URL}/api/history/${userId}`);
       const data = await response.json();
       
       if (data.messages) {
-        // Decrypt messages if encryption is enabled
         if (isEncrypted && encryptionKey) {
           try {
             const decryptedMessages = data.messages.map((msg: Message) => {
@@ -125,7 +244,6 @@ export default function ChatScreen() {
                   video_base64: msg.video_base64 ? decryptBase64(msg.video_base64, encryptionKey) : undefined,
                 };
               } catch (decryptError) {
-                console.error('Error decrypting message:', decryptError);
                 return {
                   ...msg,
                   content: '🔒 [Mensaje encriptado - error al desencriptar]',
@@ -134,10 +252,9 @@ export default function ChatScreen() {
             });
             setMessages(decryptedMessages);
           } catch (error) {
-            console.error('Error decrypting history:', error);
             Alert.alert(
               '🔒 Error de Desencriptación',
-              'No se pudieron desencriptar algunos mensajes. Esto puede ocurrir si cambiaste tu contraseña.'
+              'No se pudieron desencriptar algunos mensajes.'
             );
           }
         } else {
@@ -149,6 +266,61 @@ export default function ChatScreen() {
     }
   };
 
+  // ============== DOCUMENT PICKER ==============
+  const pickDocument = async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'text/plain', 'text/*'],
+        copyToCacheDirectory: true,
+      });
+
+      if (!result.canceled && result.assets && result.assets[0]) {
+        const asset = result.assets[0];
+        setSelectedDocument(asset.name);
+        
+        // For text files, read content
+        if (asset.mimeType?.includes('text') || asset.name.endsWith('.txt')) {
+          try {
+            const response = await fetch(asset.uri);
+            const text = await response.text();
+            setDocumentText(text);
+            Alert.alert('📄 Documento Cargado', `${asset.name}\n\nPuedes hacer preguntas sobre el documento.`);
+          } catch (e) {
+            Alert.alert('📄 Documento', `${asset.name} cargado.\nEscribe tu pregunta sobre el documento.`);
+          }
+        } else {
+          Alert.alert('📄 PDF Detectado', 'Los PDFs requieren procesamiento adicional. Por ahora, copia el texto del PDF y pégalo en el chat.');
+        }
+      }
+    } catch (error) {
+      console.error('Error picking document:', error);
+      Alert.alert('Error', 'No se pudo seleccionar el documento');
+    }
+  };
+
+  // ============== VOICE FUNCTIONS ==============
+  const speakText = (text: string) => {
+    if (isSpeaking) {
+      Speech.stop();
+      setIsSpeaking(false);
+    } else {
+      setIsSpeaking(true);
+      Speech.speak(text, {
+        language: 'es-ES',
+        pitch: 1.0,
+        rate: 0.9,
+        onDone: () => setIsSpeaking(false),
+        onError: () => setIsSpeaking(false),
+      });
+    }
+  };
+
+  const stopSpeaking = () => {
+    Speech.stop();
+    setIsSpeaking(false);
+  };
+
+  // ============== IMAGE/VIDEO PICKERS ==============
   const pickImage = async () => {
     try {
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -161,7 +333,7 @@ export default function ChatScreen() {
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.2,  // MUY baja calidad para reducir tamaño
+        quality: 0.2,
         base64: true,
       });
 
@@ -169,7 +341,6 @@ export default function ChatScreen() {
         setSelectedImage(result.assets[0].base64);
       }
     } catch (error) {
-      console.error('Error picking image:', error);
       Alert.alert('Error', 'No se pudo seleccionar la imagen');
     }
   };
@@ -193,7 +364,6 @@ export default function ChatScreen() {
         setSelectedVideo(result.assets[0].base64);
       }
     } catch (error) {
-      console.error('Error picking video:', error);
       Alert.alert('Error', 'No se pudo seleccionar el video');
     }
   };
@@ -209,7 +379,7 @@ export default function ChatScreen() {
       const result = await ImagePicker.launchCameraAsync({
         allowsEditing: true,
         aspect: [4, 3],
-        quality: 0.2,  // MUY baja calidad
+        quality: 0.2,
         base64: true,
       });
 
@@ -217,24 +387,28 @@ export default function ChatScreen() {
         setSelectedImage(result.assets[0].base64);
       }
     } catch (error) {
-      console.error('Error taking photo:', error);
       Alert.alert('Error', 'No se pudo tomar la foto');
     }
   };
 
+  // ============== SEND MESSAGE ==============
   const sendMessage = async () => {
-    if (!inputText.trim() && !selectedImage && !selectedVideo) return;
+    if (!inputText.trim() && !selectedImage && !selectedVideo && !documentText) return;
 
-    // Prepare data for encryption/sending
     let textToSend = inputText;
     let imageToSend = selectedImage;
     let videoToSend = selectedVideo;
 
+    // If there's a document, include it in the context
+    if (documentText && inputText.trim()) {
+      textToSend = `[DOCUMENTO: ${selectedDocument}]\n${documentText.substring(0, 5000)}\n\n[PREGUNTA]: ${inputText}`;
+    }
+
     // Encrypt if encryption is enabled
     if (isEncrypted && encryptionKey) {
       try {
-        if (inputText) {
-          textToSend = encryptText(inputText, encryptionKey);
+        if (textToSend) {
+          textToSend = encryptText(textToSend, encryptionKey);
         }
         if (selectedImage) {
           imageToSend = encryptBase64(selectedImage, encryptionKey);
@@ -243,14 +417,11 @@ export default function ChatScreen() {
           videoToSend = encryptBase64(selectedVideo, encryptionKey);
         }
       } catch (error) {
-        console.error('Error encrypting data:', error);
         Alert.alert('Error', 'No se pudo encriptar el mensaje');
-        setLoading(false);
         return;
       }
     }
 
-    // Display original (unencrypted) message to user
     const userMessage: Message = {
       role: 'user',
       content: inputText,
@@ -263,14 +434,14 @@ export default function ChatScreen() {
     setInputText('');
     setSelectedImage(null);
     setSelectedVideo(null);
+    setSelectedDocument(null);
+    setDocumentText(null);
     setLoading(true);
 
     try {
       const response = await fetch(`${BACKEND_URL}/api/message`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user_id: userId,
           text: textToSend,
@@ -278,19 +449,20 @@ export default function ChatScreen() {
           modo_intimo: modoIntimo,
           image_base64: imageToSend,
           video_base64: videoToSend,
+          personality: activePersonality,
+          use_memory: useMemory,
+          use_internet: useInternet,
         }),
       });
 
       const data = await response.json();
       
       if (data.content) {
-        // Decrypt response if encryption is enabled
         let responseContent = data.content;
         if (isEncrypted && encryptionKey) {
           try {
             responseContent = decryptText(data.content, encryptionKey);
           } catch (decryptError) {
-            console.error('Error decrypting response:', decryptError);
             responseContent = '🔒 [Respuesta encriptada - error al desencriptar]';
           }
         }
@@ -299,10 +471,10 @@ export default function ChatScreen() {
           role: 'assistant',
           content: responseContent,
           timestamp: data.timestamp,
+          sources: data.sources,
         }]);
       }
     } catch (error) {
-      console.error('Error sending message:', error);
       Alert.alert('Error', 'No se pudo enviar el mensaje');
     } finally {
       setLoading(false);
@@ -312,7 +484,7 @@ export default function ChatScreen() {
   const clearHistory = async () => {
     Alert.alert(
       '🚨 MODO PÁNICO',
-      '⚠️ ADVERTENCIA: Esta acción borrará PERMANENTEMENTE todo tu historial de conversaciones.\n\n¿Estás completamente seguro?',
+      '⚠️ ADVERTENCIA: Esta acción borrará PERMANENTEMENTE todo tu historial.\n\n¿Estás completamente seguro?',
       [
         { text: 'Cancelar', style: 'cancel' },
         {
@@ -322,16 +494,13 @@ export default function ChatScreen() {
             try {
               await fetch(`${BACKEND_URL}/api/clear-history`, {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                },
+                headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ user_id: userId }),
               });
               setMessages([]);
               setShowSidebar(false);
-              Alert.alert('✅ Borrado', 'Todo el historial ha sido eliminado permanentemente');
+              Alert.alert('✅ Borrado', 'Todo el historial ha sido eliminado');
             } catch (error) {
-              console.error('Error clearing history:', error);
               Alert.alert('Error', 'No se pudo borrar el historial');
             }
           },
@@ -345,9 +514,7 @@ export default function ChatScreen() {
     try {
       const response = await fetch(`${BACKEND_URL}/api/backup-database`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ user_id: userId }),
       });
       const data = await response.json();
@@ -355,11 +522,10 @@ export default function ChatScreen() {
       if (data.success) {
         Alert.alert(
           '✅ Backup Creado',
-          `Se guardaron ${data.message_count} mensajes.\nFecha: ${new Date(data.backup_date).toLocaleString()}`
+          `Se guardaron ${data.message_count} mensajes.`
         );
       }
     } catch (error) {
-      console.error('Error creating backup:', error);
       Alert.alert('Error', 'No se pudo crear el backup');
     } finally {
       setBackupLoading(false);
@@ -371,37 +537,25 @@ export default function ChatScreen() {
     try {
       const response = await fetch(`${BACKEND_URL}/api/export-conversations`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ 
-          user_id: userId,
-          format: 'txt'
-        }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, format: 'txt' }),
       });
       const data = await response.json();
       
       if (data.success) {
-        Alert.alert(
-          '📄 Conversaciones Exportadas',
-          `Total de mensajes: ${data.message_count}\n\nEl contenido se ha guardado en el servidor.\n\n¿Quieres verlo?`,
-          [
-            { text: 'Cerrar', style: 'cancel' },
-            {
-              text: 'Ver Contenido',
-              onPress: () => {
-                Alert.alert('📝 Exportación', data.content.substring(0, 500) + '...\n\n[Contenido completo guardado]');
-              }
-            }
-          ]
-        );
+        Alert.alert('📄 Exportado', `Total de mensajes: ${data.message_count}`);
       }
     } catch (error) {
-      console.error('Error exporting conversations:', error);
-      Alert.alert('Error', 'No se pudo exportar las conversaciones');
+      Alert.alert('Error', 'No se pudo exportar');
     } finally {
       setExportLoading(false);
     }
+  };
+
+  const getPersonalityEmoji = () => {
+    if (modoIntimo) return '🔥';
+    const p = personalities.find(p => p.id === activePersonality);
+    return p?.emoji || '🌸';
   };
 
   const renderMessage = (message: Message, index: number) => {
@@ -419,8 +573,20 @@ export default function ChatScreen() {
       >
         <View style={styles.messageHeader}>
           <Text style={styles.messageRole}>
-            {isUser ? '👤 Tú' : isGuardian ? '🛡️ Guardian' : '🌸 Grok'}
+            {isUser ? '👤 Tú' : isGuardian ? '🛡️ Guardian' : `${getPersonalityEmoji()} ${modoIntimo ? 'Íntimo' : personalities.find(p => p.id === activePersonality)?.name || 'Grok'}`}
           </Text>
+          {!isUser && (
+            <TouchableOpacity
+              onPress={() => speakText(message.content)}
+              style={styles.speakButton}
+            >
+              <Ionicons
+                name={isSpeaking ? 'volume-mute' : 'volume-high'}
+                size={18}
+                color="#4dabf7"
+              />
+            </TouchableOpacity>
+          )}
         </View>
         
         {message.image_base64 && (
@@ -443,6 +609,17 @@ export default function ChatScreen() {
         <Text style={[styles.messageText, isUser && styles.userMessageText]}>
           {message.content}
         </Text>
+
+        {message.sources && message.sources.length > 0 && (
+          <View style={styles.sourcesContainer}>
+            <Text style={styles.sourcesTitle}>🌐 Fuentes:</Text>
+            {message.sources.slice(0, 3).map((source, i) => (
+              <Text key={i} style={styles.sourceLink} numberOfLines={1}>
+                {i + 1}. {source}
+              </Text>
+            ))}
+          </View>
+        )}
       </View>
     );
   };
@@ -456,13 +633,56 @@ export default function ChatScreen() {
       >
         {/* Header */}
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>🏰 El Lugar</Text>
           <TouchableOpacity
-            onPress={() => setShowSidebar(true)}
-            style={styles.menuButton}
+            onPress={() => setShowPersonalityModal(true)}
+            style={styles.personalityButton}
           >
-            <Ionicons name="menu" size={28} color="#fff" />
+            <Text style={styles.personalityEmoji}>{getPersonalityEmoji()}</Text>
+            <Text style={styles.headerTitle}>El Lugar</Text>
           </TouchableOpacity>
+          
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              onPress={() => setUseInternet(!useInternet)}
+              style={[styles.headerIcon, useInternet && styles.headerIconActive]}
+            >
+              <Ionicons name="globe" size={22} color={useInternet ? '#51cf66' : '#fff'} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => setShowSidebar(true)}
+              style={styles.headerIcon}
+            >
+              <Ionicons name="menu" size={26} color="#fff" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Feature Badges */}
+        <View style={styles.featureBadges}>
+          {useMemory && (
+            <View style={styles.badge}>
+              <Ionicons name="brain" size={12} color="#9775fa" />
+              <Text style={styles.badgeText}>Memoria</Text>
+            </View>
+          )}
+          {useInternet && (
+            <View style={[styles.badge, styles.badgeInternet]}>
+              <Ionicons name="globe" size={12} color="#51cf66" />
+              <Text style={[styles.badgeText, { color: '#51cf66' }]}>Internet</Text>
+            </View>
+          )}
+          {modoIntimo && (
+            <View style={[styles.badge, styles.badgeIntimo]}>
+              <Ionicons name="heart" size={12} color="#e64980" />
+              <Text style={[styles.badgeText, { color: '#e64980' }]}>Íntimo</Text>
+            </View>
+          )}
+          {selectedDocument && (
+            <View style={[styles.badge, styles.badgeDoc]}>
+              <Ionicons name="document" size={12} color="#fab005" />
+              <Text style={[styles.badgeText, { color: '#fab005' }]}>{selectedDocument}</Text>
+            </View>
+          )}
         </View>
 
         {/* Messages */}
@@ -474,11 +694,28 @@ export default function ChatScreen() {
         >
           {messages.length === 0 && (
             <View style={styles.emptyState}>
-              <Text style={styles.emptyStateText}>🌸</Text>
+              <Text style={styles.emptyStateText}>{getPersonalityEmoji()}</Text>
               <Text style={styles.emptyStateSubtext}>Bienvenido a El Lugar</Text>
               <Text style={styles.emptyStateDescription}>
                 Un espacio seguro para conversar
               </Text>
+              <View style={styles.quickFeatures}>
+                <TouchableOpacity style={styles.quickFeature} onPress={() => setShowPersonalityModal(true)}>
+                  <Ionicons name="people" size={24} color="#4dabf7" />
+                  <Text style={styles.quickFeatureText}>Personalidades</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.quickFeature} onPress={pickDocument}>
+                  <Ionicons name="document-text" size={24} color="#fab005" />
+                  <Text style={styles.quickFeatureText}>Documentos</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.quickFeature} onPress={() => {
+                  loadMemories();
+                  setShowMemoriesModal(true);
+                }}>
+                  <Ionicons name="brain" size={24} color="#9775fa" />
+                  <Text style={styles.quickFeatureText}>Memorias</Text>
+                </TouchableOpacity>
+              </View>
             </View>
           )}
           {messages.map((msg, idx) => renderMessage(msg, idx))}
@@ -490,8 +727,8 @@ export default function ChatScreen() {
           )}
         </ScrollView>
 
-        {/* Image/Video Preview */}
-        {(selectedImage || selectedVideo) && (
+        {/* Media Preview */}
+        {(selectedImage || selectedVideo || selectedDocument) && (
           <View style={styles.mediaPreview}>
             {selectedImage && (
               <View style={styles.previewContainer}>
@@ -509,10 +746,24 @@ export default function ChatScreen() {
             )}
             {selectedVideo && (
               <View style={styles.previewContainer}>
-                <Text style={styles.videoPreviewText}>📹 Video seleccionado</Text>
+                <Text style={styles.videoPreviewText}>📹 Video</Text>
                 <TouchableOpacity
                   style={styles.removeMediaButton}
                   onPress={() => setSelectedVideo(null)}
+                >
+                  <Ionicons name="close-circle" size={24} color="#ff6b6b" />
+                </TouchableOpacity>
+              </View>
+            )}
+            {selectedDocument && (
+              <View style={styles.previewContainer}>
+                <Text style={styles.videoPreviewText}>📄 {selectedDocument}</Text>
+                <TouchableOpacity
+                  style={styles.removeMediaButton}
+                  onPress={() => {
+                    setSelectedDocument(null);
+                    setDocumentText(null);
+                  }}
                 >
                   <Ionicons name="close-circle" size={24} color="#ff6b6b" />
                 </TouchableOpacity>
@@ -525,13 +776,16 @@ export default function ChatScreen() {
         <View style={styles.inputContainer}>
           <View style={styles.mediaButtonsRow}>
             <TouchableOpacity style={styles.mediaButton} onPress={takePhoto}>
-              <Ionicons name="camera" size={24} color="#4dabf7" />
+              <Ionicons name="camera" size={22} color="#4dabf7" />
             </TouchableOpacity>
             <TouchableOpacity style={styles.mediaButton} onPress={pickImage}>
-              <Ionicons name="image" size={24} color="#4dabf7" />
+              <Ionicons name="image" size={22} color="#4dabf7" />
             </TouchableOpacity>
             <TouchableOpacity style={styles.mediaButton} onPress={pickVideo}>
-              <Ionicons name="videocam" size={24} color="#4dabf7" />
+              <Ionicons name="videocam" size={22} color="#4dabf7" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.mediaButton} onPress={pickDocument}>
+              <Ionicons name="document-text" size={22} color="#fab005" />
             </TouchableOpacity>
           </View>
           
@@ -550,10 +804,182 @@ export default function ChatScreen() {
               onPress={sendMessage}
               disabled={loading}
             >
-              <Ionicons name="send" size={24} color="#fff" />
+              <Ionicons name="send" size={22} color="#fff" />
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Personality Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showPersonalityModal}
+          onRequestClose={() => setShowPersonalityModal(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowPersonalityModal(false)}
+          >
+            <View style={styles.personalityModal}>
+              <Text style={styles.modalTitle}>🎭 Elige Personalidad</Text>
+              <ScrollView style={styles.personalityList}>
+                {personalities.map((p) => (
+                  <TouchableOpacity
+                    key={p.id}
+                    style={[
+                      styles.personalityItem,
+                      activePersonality === p.id && styles.personalityItemActive,
+                    ]}
+                    onPress={() => {
+                      setActivePersonality(p.id);
+                      setModoIntimo(p.id === 'intimo');
+                      setShowPersonalityModal(false);
+                    }}
+                  >
+                    <Text style={styles.personalityItemEmoji}>{p.emoji}</Text>
+                    <View style={styles.personalityItemInfo}>
+                      <Text style={styles.personalityItemName}>{p.name}</Text>
+                      <Text style={styles.personalityItemDesc}>{p.description}</Text>
+                    </View>
+                    {activePersonality === p.id && (
+                      <Ionicons name="checkmark-circle" size={24} color="#4dabf7" />
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setShowPersonalityModal(false)}
+              >
+                <Text style={styles.closeButtonText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Memories Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showMemoriesModal}
+          onRequestClose={() => setShowMemoriesModal(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowMemoriesModal(false)}
+          >
+            <View style={styles.memoriesModal}>
+              <Text style={styles.modalTitle}>🧠 Memorias</Text>
+              <Text style={styles.memoriesSubtitle}>
+                Lo que recuerdo de ti:
+              </Text>
+              <ScrollView style={styles.memoriesList}>
+                {memories.length === 0 ? (
+                  <Text style={styles.noMemories}>
+                    Aún no hay memorias. Conversa conmigo y aprenderé sobre ti.
+                  </Text>
+                ) : (
+                  memories.map((mem, i) => (
+                    <View key={i} style={styles.memoryItem}>
+                      <Text style={styles.memoryCategory}>{mem.category}</Text>
+                      <Text style={styles.memoryFact}>{mem.fact}</Text>
+                    </View>
+                  ))
+                )}
+              </ScrollView>
+              <View style={styles.memoriesActions}>
+                <TouchableOpacity
+                  style={styles.clearMemoriesButton}
+                  onPress={clearMemories}
+                >
+                  <Ionicons name="trash" size={18} color="#ff6b6b" />
+                  <Text style={styles.clearMemoriesText}>Borrar Memorias</Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setShowMemoriesModal(false)}
+              >
+                <Text style={styles.closeButtonText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Settings Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showSettingsModal}
+          onRequestClose={() => setShowSettingsModal(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowSettingsModal(false)}
+          >
+            <View style={styles.settingsModal}>
+              <Text style={styles.modalTitle}>⚙️ Configuración</Text>
+              
+              <View style={styles.settingItem}>
+                <View style={styles.settingInfo}>
+                  <Ionicons name="brain" size={24} color="#9775fa" />
+                  <Text style={styles.settingLabel}>Memoria a largo plazo</Text>
+                </View>
+                <Switch
+                  value={useMemory}
+                  onValueChange={setUseMemory}
+                  trackColor={{ false: '#767577', true: '#9775fa' }}
+                />
+              </View>
+
+              <View style={styles.settingItem}>
+                <View style={styles.settingInfo}>
+                  <Ionicons name="globe" size={24} color="#51cf66" />
+                  <Text style={styles.settingLabel}>Búsqueda en Internet</Text>
+                </View>
+                <Switch
+                  value={useInternet}
+                  onValueChange={setUseInternet}
+                  trackColor={{ false: '#767577', true: '#51cf66' }}
+                />
+              </View>
+
+              {useInternet && (
+                <View style={styles.apiKeyContainer}>
+                  <Text style={styles.apiKeyLabel}>🔑 Brave API Key:</Text>
+                  <TextInput
+                    style={styles.apiKeyInput}
+                    value={braveApiKey}
+                    onChangeText={setBraveApiKey}
+                    placeholder="Ingresa tu API Key de Brave"
+                    placeholderTextColor="#999"
+                    secureTextEntry
+                  />
+                  <Text style={styles.apiKeyHint}>
+                    Obtén tu key en: brave.com/search/api
+                  </Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                style={styles.saveButton}
+                onPress={saveUserSettings}
+              >
+                <Text style={styles.saveButtonText}>💾 Guardar</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setShowSettingsModal(false)}
+              >
+                <Text style={styles.closeButtonText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
 
         {/* Sidebar Modal */}
         <Modal
@@ -594,26 +1020,47 @@ export default function ChatScreen() {
                   <Text style={styles.sidebarButtonText}>🔐 Activar E2E</Text>
                 </TouchableOpacity>
               )}
-              
+
+              <View style={styles.divider} />
+              <Text style={styles.sectionTitle}>✨ Premium</Text>
+
               <TouchableOpacity
                 style={styles.sidebarButton}
                 onPress={() => {
-                  setTercerCodigo(!tercerCodigo);
+                  setShowSidebar(false);
+                  setShowPersonalityModal(true);
                 }}
               >
-                <Ionicons
-                  name={tercerCodigo ? 'checkbox' : 'square-outline'}
-                  size={24}
-                  color="#4dabf7"
-                />
-                <Text style={styles.sidebarButtonText}>⚡ Tercer Código</Text>
+                <Ionicons name="people" size={24} color="#4dabf7" />
+                <Text style={styles.sidebarButtonText}>🎭 Personalidades</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sidebarButton}
+                onPress={() => {
+                  loadMemories();
+                  setShowSidebar(false);
+                  setShowMemoriesModal(true);
+                }}
+              >
+                <Ionicons name="brain" size={24} color="#9775fa" />
+                <Text style={styles.sidebarButtonText}>🧠 Memorias</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sidebarButton}
+                onPress={() => {
+                  setShowSidebar(false);
+                  setShowSettingsModal(true);
+                }}
+              >
+                <Ionicons name="settings" size={24} color="#4dabf7" />
+                <Text style={styles.sidebarButtonText}>⚙️ Configuración</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 style={[styles.sidebarButton, modoIntimo && styles.intimoActiveBox]}
-                onPress={() => {
-                  setModoIntimo(!modoIntimo);
-                }}
+                onPress={() => setModoIntimo(!modoIntimo)}
               >
                 <Ionicons
                   name={modoIntimo ? 'heart' : 'heart-outline'}
@@ -626,7 +1073,7 @@ export default function ChatScreen() {
               </TouchableOpacity>
 
               <View style={styles.divider} />
-              <Text style={styles.sectionTitle}>💾 Respaldo de Datos</Text>
+              <Text style={styles.sectionTitle}>💾 Respaldo</Text>
 
               <TouchableOpacity
                 style={[styles.sidebarButton, styles.backupButton]}
@@ -663,10 +1110,6 @@ export default function ChatScreen() {
                 </Text>
               </TouchableOpacity>
 
-              <Text style={styles.warningText}>
-                ⚠️ Modo Pánico borra PERMANENTEMENTE todo el historial
-              </Text>
-
               <TouchableOpacity
                 style={styles.closeButton}
                 onPress={() => setShowSidebar(false)}
@@ -699,13 +1142,64 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
   },
+  personalityButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  personalityEmoji: {
+    fontSize: 28,
+    marginRight: 8,
+  },
   headerTitle: {
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: 'bold',
     color: '#fff',
   },
-  menuButton: {
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  headerIcon: {
     padding: 8,
+    marginLeft: 8,
+  },
+  headerIconActive: {
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    borderRadius: 20,
+  },
+  featureBadges: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e9ecef',
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f3f0ff',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+    marginRight: 8,
+    marginBottom: 4,
+  },
+  badgeInternet: {
+    backgroundColor: '#d3f9d8',
+  },
+  badgeIntimo: {
+    backgroundColor: '#ffe0f0',
+  },
+  badgeDoc: {
+    backgroundColor: '#fff3bf',
+  },
+  badgeText: {
+    fontSize: 11,
+    marginLeft: 4,
+    color: '#9775fa',
+    fontWeight: '600',
   },
   messagesContainer: {
     flex: 1,
@@ -717,7 +1211,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 100,
+    marginTop: 60,
   },
   emptyStateText: {
     fontSize: 64,
@@ -732,6 +1226,31 @@ const styles = StyleSheet.create({
   emptyStateDescription: {
     fontSize: 16,
     color: '#666',
+    marginBottom: 24,
+  },
+  quickFeatures: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    marginTop: 16,
+  },
+  quickFeature: {
+    alignItems: 'center',
+    marginHorizontal: 16,
+    padding: 12,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    width: 90,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  quickFeatureText: {
+    fontSize: 11,
+    color: '#666',
+    marginTop: 6,
+    textAlign: 'center',
   },
   messageContainer: {
     marginBottom: 16,
@@ -754,12 +1273,18 @@ const styles = StyleSheet.create({
     borderColor: '#ffd43b',
   },
   messageHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
     marginBottom: 4,
   },
   messageRole: {
     fontSize: 12,
     fontWeight: 'bold',
     color: '#666',
+  },
+  speakButton: {
+    padding: 4,
   },
   messageText: {
     fontSize: 16,
@@ -781,6 +1306,23 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginVertical: 8,
   },
+  sourcesContainer: {
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#e9ecef',
+  },
+  sourcesTitle: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#666',
+    marginBottom: 4,
+  },
+  sourceLink: {
+    fontSize: 10,
+    color: '#4dabf7',
+    marginBottom: 2,
+  },
   loadingContainer: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -793,6 +1335,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   mediaPreview: {
+    flexDirection: 'row',
     padding: 12,
     backgroundColor: '#fff',
     borderTopWidth: 1,
@@ -800,16 +1343,17 @@ const styles = StyleSheet.create({
   },
   previewContainer: {
     position: 'relative',
+    marginRight: 12,
   },
   previewImage: {
-    width: 100,
-    height: 100,
+    width: 60,
+    height: 60,
     borderRadius: 8,
   },
   videoPreviewText: {
-    fontSize: 14,
+    fontSize: 12,
     color: '#666',
-    padding: 12,
+    padding: 8,
     backgroundColor: '#f8f9fa',
     borderRadius: 8,
   },
@@ -878,7 +1422,7 @@ const styles = StyleSheet.create({
   sidebarTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    marginBottom: 24,
+    marginBottom: 16,
     color: '#333',
   },
   sectionTitle: {
@@ -891,18 +1435,18 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     backgroundColor: '#e9ecef',
-    marginVertical: 16,
+    marginVertical: 12,
   },
   sidebarButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
+    padding: 14,
     backgroundColor: '#f8f9fa',
     borderRadius: 12,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   sidebarButtonText: {
-    fontSize: 16,
+    fontSize: 15,
     marginLeft: 12,
     color: '#333',
     fontWeight: '600',
@@ -925,16 +1469,9 @@ const styles = StyleSheet.create({
   panicButtonText: {
     color: '#ff6b6b',
   },
-  warningText: {
-    fontSize: 12,
-    color: '#ff6b6b',
-    textAlign: 'center',
-    marginTop: 8,
-    marginBottom: 8,
-  },
   closeButton: {
-    marginTop: 16,
-    padding: 16,
+    marginTop: 12,
+    padding: 14,
     backgroundColor: '#4dabf7',
     borderRadius: 12,
     alignItems: 'center',
@@ -965,5 +1502,170 @@ const styles = StyleSheet.create({
   intimoActiveText: {
     color: '#e64980',
     fontWeight: 'bold',
+  },
+  // Personality Modal Styles
+  personalityModal: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '80%',
+  },
+  modalTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    marginBottom: 16,
+    color: '#333',
+  },
+  personalityList: {
+    maxHeight: 400,
+  },
+  personalityItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    backgroundColor: '#f8f9fa',
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  personalityItemActive: {
+    backgroundColor: '#e7f5ff',
+    borderWidth: 2,
+    borderColor: '#4dabf7',
+  },
+  personalityItemEmoji: {
+    fontSize: 32,
+    marginRight: 12,
+  },
+  personalityItemInfo: {
+    flex: 1,
+  },
+  personalityItemName: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  personalityItemDesc: {
+    fontSize: 12,
+    color: '#666',
+    marginTop: 2,
+  },
+  // Memories Modal Styles
+  memoriesModal: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '80%',
+  },
+  memoriesSubtitle: {
+    fontSize: 14,
+    color: '#666',
+    marginBottom: 16,
+  },
+  memoriesList: {
+    maxHeight: 300,
+  },
+  noMemories: {
+    fontSize: 14,
+    color: '#999',
+    textAlign: 'center',
+    padding: 24,
+  },
+  memoryItem: {
+    backgroundColor: '#f3f0ff',
+    padding: 12,
+    borderRadius: 10,
+    marginBottom: 8,
+  },
+  memoryCategory: {
+    fontSize: 10,
+    color: '#9775fa',
+    fontWeight: 'bold',
+    textTransform: 'uppercase',
+    marginBottom: 4,
+  },
+  memoryFact: {
+    fontSize: 14,
+    color: '#333',
+  },
+  memoriesActions: {
+    marginTop: 12,
+  },
+  clearMemoriesButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 12,
+    backgroundColor: '#ffe5e5',
+    borderRadius: 10,
+  },
+  clearMemoriesText: {
+    fontSize: 14,
+    color: '#ff6b6b',
+    marginLeft: 8,
+    fontWeight: '600',
+  },
+  // Settings Modal Styles
+  settingsModal: {
+    backgroundColor: '#fff',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '80%',
+  },
+  settingItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e9ecef',
+  },
+  settingInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  settingLabel: {
+    fontSize: 15,
+    color: '#333',
+    marginLeft: 12,
+  },
+  apiKeyContainer: {
+    marginTop: 16,
+    padding: 14,
+    backgroundColor: '#f8f9fa',
+    borderRadius: 12,
+  },
+  apiKeyLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 8,
+  },
+  apiKeyInput: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#e9ecef',
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 14,
+  },
+  apiKeyHint: {
+    fontSize: 11,
+    color: '#999',
+    marginTop: 6,
+  },
+  saveButton: {
+    marginTop: 16,
+    padding: 14,
+    backgroundColor: '#51cf66',
+    borderRadius: 12,
+    alignItems: 'center',
+  },
+  saveButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#fff',
   },
 });

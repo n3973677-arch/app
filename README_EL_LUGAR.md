@@ -106,7 +106,7 @@ EMERGENT_LLM_KEY=sk-emergent-5257e5c73E229Cc9a2
 
 ### Variables de Entorno (Frontend)
 ```env
-EXPO_PUBLIC_BACKEND_URL=https://tu-app.preview.emergentagent.com
+EXPO_PUBLIC_BACKEND_URL=https://unfiltered-llm.preview.emergentagent.com
 ```
 
 ## 🎨 Diseño
