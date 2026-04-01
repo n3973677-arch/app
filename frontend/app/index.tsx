@@ -21,7 +21,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Speech from 'expo-speech';
 import { Video } from 'expo-av';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import {
@@ -661,7 +661,7 @@ export default function ChatScreen() {
         <View style={styles.featureBadges}>
           {useMemory && (
             <View style={styles.badge}>
-              <Ionicons name="brain" size={12} color="#9775fa" />
+              <Ionicons name="sparkles" size={12} color="#9775fa" />
               <Text style={styles.badgeText}>Memoria</Text>
             </View>
           )}
@@ -712,7 +712,7 @@ export default function ChatScreen() {
                   loadMemories();
                   setShowMemoriesModal(true);
                 }}>
-                  <Ionicons name="brain" size={24} color="#9775fa" />
+                  <Ionicons name="sparkles" size={24} color="#9775fa" />
                   <Text style={styles.quickFeatureText}>Memorias</Text>
                 </TouchableOpacity>
               </View>
@@ -925,7 +925,7 @@ export default function ChatScreen() {
               
               <View style={styles.settingItem}>
                 <View style={styles.settingInfo}>
-                  <Ionicons name="brain" size={24} color="#9775fa" />
+                  <Ionicons name="sparkles" size={24} color="#9775fa" />
                   <Text style={styles.settingLabel}>Memoria a largo plazo</Text>
                 </View>
                 <Switch
@@ -1043,7 +1043,7 @@ export default function ChatScreen() {
                   setShowMemoriesModal(true);
                 }}
               >
-                <Ionicons name="brain" size={24} color="#9775fa" />
+                <Ionicons name="sparkles" size={24} color="#9775fa" />
                 <Text style={styles.sidebarButtonText}>🧠 Memorias</Text>
               </TouchableOpacity>
 
