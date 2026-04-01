@@ -12,7 +12,7 @@ from datetime import datetime
 import time
 
 # Configuration
-BACKEND_URL = "https://unfiltered-llm.preview.emergentagent.com/api"
+BACKEND_URL = "https://encrypted-rag-app.preview.emergentagent.com/api"
 TEST_USER_ID = f"test_user_{uuid.uuid4().hex[:8]}"
 
 def create_test_image_base64():

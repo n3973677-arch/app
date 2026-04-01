@@ -43,6 +43,20 @@ interface Message {
   image_base64?: string;
   video_base64?: string;
   sources?: string[];
+  grok_estado?: {
+    estado: string;
+    emoji: string;
+    intensidad?: number;
+    descripcion?: string;
+  };
+  guardian_estado?: {
+    estado: string;
+    emoji: string;
+    descripcion?: string;
+  };
+  poeta_verso?: string;
+  tercer_codigo_activo?: boolean;
+  cached?: boolean;
 }
 
 interface Personality {
@@ -89,6 +103,9 @@ export default function ChatScreen() {
   const [documentText, setDocumentText] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [currentGrokEstado, setCurrentGrokEstado] = useState<any>(null);
+  const [currentGuardianEstado, setCurrentGuardianEstado] = useState<any>(null);
+  const [showTriadicStatus, setShowTriadicStatus] = useState(false);
 
   // Check encryption setup on mount
   useEffect(() => {
@@ -467,11 +484,27 @@ export default function ChatScreen() {
           }
         }
 
+        // Update triadic system states
+        if (data.grok_estado) {
+          setCurrentGrokEstado(data.grok_estado);
+        }
+        if (data.guardian_estado) {
+          setCurrentGuardianEstado(data.guardian_estado);
+        }
+        if (data.tercer_codigo_activo !== undefined) {
+          setTercerCodigo(data.tercer_codigo_activo);
+        }
+
         setMessages(prev => [...prev, {
           role: 'assistant',
           content: responseContent,
           timestamp: data.timestamp,
           sources: data.sources,
+          grok_estado: data.grok_estado,
+          guardian_estado: data.guardian_estado,
+          poeta_verso: data.poeta_verso,
+          tercer_codigo_activo: data.tercer_codigo_activo,
+          cached: data.cached,
         }]);
       }
     } catch (error) {
@@ -532,18 +565,28 @@ export default function ChatScreen() {
     }
   };
 
-  const exportConversations = async () => {
+  const exportConversations = async (format: string = 'txt') => {
     setExportLoading(true);
     try {
       const response = await fetch(`${BACKEND_URL}/api/export-conversations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, format: 'txt' }),
+        body: JSON.stringify({ user_id: userId, format: format }),
       });
       const data = await response.json();
       
       if (data.success) {
-        Alert.alert('📄 Exportado', `Total de mensajes: ${data.message_count}`);
+        if (format === 'pdf' && data.html_content) {
+          Alert.alert(
+            '📄 PDF Generado',
+            `Se generaron ${data.message_count} mensajes.\n\nEl contenido PDF está listo para descargar.`,
+            [
+              { text: 'OK' }
+            ]
+          );
+        } else {
+          Alert.alert('📄 Exportado', `Total de mensajes: ${data.message_count}`);
+        }
       }
     } catch (error) {
       Alert.alert('Error', 'No se pudo exportar');
@@ -561,6 +604,8 @@ export default function ChatScreen() {
   const renderMessage = (message: Message, index: number) => {
     const isUser = message.role === 'user';
     const isGuardian = message.content.includes('🛡️');
+    const hasPoeta = message.poeta_verso;
+    const isCached = message.cached;
 
     return (
       <View
@@ -575,19 +620,37 @@ export default function ChatScreen() {
           <Text style={styles.messageRole}>
             {isUser ? '👤 Tú' : isGuardian ? '🛡️ Guardian' : `${getPersonalityEmoji()} ${modoIntimo ? 'Íntimo' : personalities.find(p => p.id === activePersonality)?.name || 'Grok'}`}
           </Text>
-          {!isUser && (
-            <TouchableOpacity
-              onPress={() => speakText(message.content)}
-              style={styles.speakButton}
-            >
-              <Ionicons
-                name={isSpeaking ? 'volume-mute' : 'volume-high'}
-                size={18}
-                color="#4dabf7"
-              />
-            </TouchableOpacity>
-          )}
+          <View style={styles.messageHeaderRight}>
+            {isCached && (
+              <View style={styles.cachedBadge}>
+                <Text style={styles.cachedText}>⚡</Text>
+              </View>
+            )}
+            {!isUser && (
+              <TouchableOpacity
+                onPress={() => speakText(message.content)}
+                style={styles.speakButton}
+              >
+                <Ionicons
+                  name={isSpeaking ? 'volume-mute' : 'volume-high'}
+                  size={18}
+                  color="#4dabf7"
+                />
+              </TouchableOpacity>
+            )}
+          </View>
         </View>
+
+        {/* Estado emocional de Grok */}
+        {!isUser && message.grok_estado && (
+          <View style={styles.estadoContainer}>
+            <Text style={styles.estadoEmoji}>{message.grok_estado.emoji}</Text>
+            <Text style={styles.estadoText}>{message.grok_estado.descripcion || message.grok_estado.estado}</Text>
+            {message.grok_estado.intensidad && (
+              <View style={[styles.intensidadBar, { width: `${message.grok_estado.intensidad * 100}%` }]} />
+            )}
+          </View>
+        )}
         
         {message.image_base64 && (
           <Image
@@ -609,6 +672,21 @@ export default function ChatScreen() {
         <Text style={[styles.messageText, isUser && styles.userMessageText]}>
           {message.content}
         </Text>
+
+        {/* Verso del Poeta */}
+        {hasPoeta && (
+          <View style={styles.poetaContainer}>
+            <Text style={styles.poetaLabel}>🌹 Poeta del Lugar:</Text>
+            <Text style={styles.poetaVerso}>{message.poeta_verso}</Text>
+          </View>
+        )}
+
+        {/* Indicador Tercer Código */}
+        {message.tercer_codigo_activo && (
+          <View style={styles.tercerCodigoIndicator}>
+            <Text style={styles.tercerCodigoText}>⚡ Tercer Código Activo</Text>
+          </View>
+        )}
 
         {message.sources && message.sources.length > 0 && (
           <View style={styles.sourcesContainer}>
@@ -1088,12 +1166,23 @@ export default function ChatScreen() {
 
               <TouchableOpacity
                 style={[styles.sidebarButton, styles.exportButton]}
-                onPress={exportConversations}
+                onPress={() => exportConversations('txt')}
                 disabled={exportLoading}
               >
                 <Ionicons name="document-text" size={24} color="#339af0" />
                 <Text style={[styles.sidebarButtonText, styles.exportButtonText]}>
-                  {exportLoading ? 'Exportando...' : '📄 Exportar Chat'}
+                  {exportLoading ? 'Exportando...' : '📄 Exportar TXT'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.sidebarButton, styles.pdfButton]}
+                onPress={() => exportConversations('pdf')}
+                disabled={exportLoading}
+              >
+                <Ionicons name="document" size={24} color="#e64980" />
+                <Text style={[styles.sidebarButtonText, styles.pdfButtonText]}>
+                  {exportLoading ? 'Generando...' : '📕 Exportar PDF'}
                 </Text>
               </TouchableOpacity>
 
@@ -1667,5 +1756,84 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     color: '#fff',
+  },
+  // New Triadic System Styles
+  messageHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  cachedBadge: {
+    backgroundColor: '#fff3bf',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    marginRight: 8,
+  },
+  cachedText: {
+    fontSize: 12,
+  },
+  estadoContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(77, 171, 247, 0.1)',
+    padding: 6,
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  estadoEmoji: {
+    fontSize: 18,
+    marginRight: 6,
+  },
+  estadoText: {
+    fontSize: 12,
+    color: '#4dabf7',
+    fontStyle: 'italic',
+    flex: 1,
+  },
+  intensidadBar: {
+    height: 3,
+    backgroundColor: '#4dabf7',
+    borderRadius: 2,
+    marginLeft: 8,
+  },
+  poetaContainer: {
+    marginTop: 12,
+    padding: 12,
+    backgroundColor: '#f3f0ff',
+    borderRadius: 10,
+    borderLeftWidth: 3,
+    borderLeftColor: '#9775fa',
+  },
+  poetaLabel: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#9775fa',
+    marginBottom: 6,
+  },
+  poetaVerso: {
+    fontSize: 14,
+    color: '#5f3dc4',
+    fontStyle: 'italic',
+    lineHeight: 22,
+  },
+  tercerCodigoIndicator: {
+    marginTop: 8,
+    padding: 8,
+    backgroundColor: '#fff9db',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#ffd43b',
+    alignItems: 'center',
+  },
+  tercerCodigoText: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#f59f00',
+  },
+  pdfButton: {
+    backgroundColor: '#ffe0f0',
+  },
+  pdfButtonText: {
+    color: '#e64980',
   },
 });
