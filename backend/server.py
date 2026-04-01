@@ -17,6 +17,11 @@ from pymongo import MongoClient
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 import requests
+from reportlab.lib.pagesizes import letter
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.colors import HexColor
+from reportlab.lib.units import inch
 
 # Try to import VideoContent
 try:
@@ -579,6 +584,8 @@ class UserSettingsRequest(BaseModel):
     active_personality: str = "grok"
     brave_api_key: Optional[str] = None
     memory_enabled: bool = True
+    e2e_enabled: bool = False
+    rag_enabled: bool = True
 
 class TercerCodigoRequest(BaseModel):
     user_id: str
@@ -824,9 +831,23 @@ async def get_user_settings(user_id: str) -> Dict:
         settings = settings_collection.find_one({"user_id": user_id}, {"_id": 0})
         if settings:
             return settings
-        return {"user_id": user_id, "active_personality": "grok", "memory_enabled": True}
+        return {
+            "user_id": user_id, 
+            "active_personality": "grok", 
+            "memory_enabled": True,
+            "e2e_enabled": False,
+            "rag_enabled": True,
+            "brave_api_key": None
+        }
     except:
-        return {"user_id": user_id, "active_personality": "grok", "memory_enabled": True}
+        return {
+            "user_id": user_id, 
+            "active_personality": "grok", 
+            "memory_enabled": True,
+            "e2e_enabled": False,
+            "rag_enabled": True,
+            "brave_api_key": None
+        }
 
 # ============================================================================
 # ANÁLISIS DE IMÁGENES
@@ -1353,59 +1374,94 @@ async def export_conversations(request: ExportRequest):
             
             return {"success": True, "format": "txt", "content": text_content, "message_count": len(messages)}
         elif request.format == "pdf":
-            # Generate PDF-compatible HTML content
-            html_content = f"""
-            <html>
-            <head>
-                <meta charset="UTF-8">
-                <style>
-                    body {{ font-family: Arial, sans-serif; padding: 20px; background: #f8f9fa; }}
-                    h1 {{ color: #4dabf7; text-align: center; }}
-                    .header {{ text-align: center; margin-bottom: 30px; border-bottom: 2px solid #4dabf7; padding-bottom: 20px; }}
-                    .message {{ margin: 15px 0; padding: 15px; border-radius: 10px; }}
-                    .user {{ background: #4dabf7; color: white; margin-left: 20%; }}
-                    .assistant {{ background: white; border: 1px solid #e9ecef; margin-right: 20%; }}
-                    .role {{ font-weight: bold; margin-bottom: 5px; font-size: 12px; }}
-                    .time {{ font-size: 10px; color: #666; margin-top: 5px; }}
-                    .footer {{ text-align: center; margin-top: 30px; color: #666; font-size: 12px; }}
-                </style>
-            </head>
-            <body>
-                <div class="header">
-                    <h1>🌸 El Lugar - Conversaciones</h1>
-                    <p>Usuario: {request.user_id}</p>
-                    <p>Total de mensajes: {len(messages)}</p>
-                    <p>Exportado: {datetime.now().strftime('%d/%m/%Y %H:%M')}</p>
-                </div>
-            """
+            # Generate real PDF using ReportLab
+            buffer = io.BytesIO()
+            doc = SimpleDocTemplate(buffer, pagesize=letter, topMargin=0.5*inch, bottomMargin=0.5*inch)
             
+            # Styles
+            styles = getSampleStyleSheet()
+            title_style = ParagraphStyle(
+                'Title',
+                parent=styles['Heading1'],
+                fontSize=24,
+                textColor=HexColor('#4dabf7'),
+                alignment=1,
+                spaceAfter=20
+            )
+            subtitle_style = ParagraphStyle(
+                'Subtitle',
+                parent=styles['Normal'],
+                fontSize=12,
+                textColor=HexColor('#666666'),
+                alignment=1,
+                spaceAfter=10
+            )
+            user_style = ParagraphStyle(
+                'User',
+                parent=styles['Normal'],
+                fontSize=11,
+                textColor=HexColor('#ffffff'),
+                backColor=HexColor('#4dabf7'),
+                borderPadding=10,
+                spaceAfter=15,
+                leftIndent=50
+            )
+            assistant_style = ParagraphStyle(
+                'Assistant',
+                parent=styles['Normal'],
+                fontSize=11,
+                textColor=HexColor('#333333'),
+                backColor=HexColor('#f8f9fa'),
+                borderPadding=10,
+                spaceAfter=15,
+                rightIndent=50
+            )
+            role_style = ParagraphStyle(
+                'Role',
+                parent=styles['Normal'],
+                fontSize=9,
+                textColor=HexColor('#888888'),
+                spaceAfter=3
+            )
+            
+            story = []
+            
+            # Header
+            story.append(Paragraph("El Lugar - Conversaciones", title_style))
+            story.append(Paragraph(f"Usuario: {request.user_id}", subtitle_style))
+            story.append(Paragraph(f"Total: {len(messages)} mensajes", subtitle_style))
+            story.append(Paragraph(f"Exportado: {datetime.now().strftime('%d/%m/%Y %H:%M')}", subtitle_style))
+            story.append(Spacer(1, 20))
+            story.append(HRFlowable(width="100%", color=HexColor('#4dabf7'), thickness=2))
+            story.append(Spacer(1, 20))
+            
+            # Messages
             for msg in messages:
-                role_class = "user" if msg["role"] == "user" else "assistant"
-                role_name = "👤 Arquitecto" if msg["role"] == "user" else "🌸 Grok"
+                role_name = "Arquitecto" if msg["role"] == "user" else "Grok"
                 timestamp = msg.get('timestamp', '')[:16].replace('T', ' ')
-                content = msg['content'].replace('\n', '<br>')
+                content = msg['content'].replace('\n', '<br/>')
                 
-                html_content += f"""
-                <div class="message {role_class}">
-                    <div class="role">{role_name}</div>
-                    <div>{content}</div>
-                    <div class="time">{timestamp}</div>
-                </div>
-                """
+                story.append(Paragraph(f"{role_name} - {timestamp}", role_style))
+                style = user_style if msg["role"] == "user" else assistant_style
+                story.append(Paragraph(content, style))
             
-            html_content += """
-                <div class="footer">
-                    <p>🏰 El Lugar - Sistema Triádico v6.0</p>
-                    <p>Grok 🌸 | Guardian 🛡️ | Poeta 🌹</p>
-                </div>
-            </body>
-            </html>
-            """
+            # Footer
+            story.append(Spacer(1, 30))
+            story.append(HRFlowable(width="100%", color=HexColor('#e9ecef'), thickness=1))
+            story.append(Spacer(1, 10))
+            footer_style = ParagraphStyle('Footer', parent=styles['Normal'], fontSize=10, textColor=HexColor('#888888'), alignment=1)
+            story.append(Paragraph("El Lugar - Sistema Triadico v6.0", footer_style))
+            story.append(Paragraph("Grok | Guardian | Poeta", footer_style))
+            
+            doc.build(story)
+            
+            # Encode PDF to base64
+            pdf_base64 = base64.b64encode(buffer.getvalue()).decode('utf-8')
             
             return {
                 "success": True,
                 "format": "pdf",
-                "html_content": html_content,
+                "pdf_base64": pdf_base64,
                 "message_count": len(messages),
                 "exported_at": datetime.now().isoformat()
             }

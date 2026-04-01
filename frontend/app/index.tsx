@@ -106,6 +106,7 @@ export default function ChatScreen() {
   const [currentGrokEstado, setCurrentGrokEstado] = useState<any>(null);
   const [currentGuardianEstado, setCurrentGuardianEstado] = useState<any>(null);
   const [showTriadicStatus, setShowTriadicStatus] = useState(false);
+  const [ragEnabled, setRagEnabled] = useState(true);
 
   // Check encryption setup on mount
   useEffect(() => {
@@ -182,6 +183,12 @@ export default function ChatScreen() {
       if (data.memory_enabled !== undefined) {
         setUseMemory(data.memory_enabled);
       }
+      if (data.rag_enabled !== undefined) {
+        setRagEnabled(data.rag_enabled);
+      }
+      if (data.e2e_enabled !== undefined && data.e2e_enabled) {
+        // E2E is managed by the encryption setup screen
+      }
     } catch (error) {
       console.error('Error loading settings:', error);
     }
@@ -197,6 +204,8 @@ export default function ChatScreen() {
           active_personality: activePersonality,
           brave_api_key: braveApiKey,
           memory_enabled: useMemory,
+          e2e_enabled: isEncrypted,
+          rag_enabled: ragEnabled,
         }),
       });
       Alert.alert('✅ Guardado', 'Configuración guardada correctamente');
@@ -1042,6 +1051,32 @@ export default function ChatScreen() {
                 </View>
               )}
 
+              <View style={styles.dividerSettings} />
+
+              <View style={styles.settingItem}>
+                <View style={styles.settingInfo}>
+                  <Ionicons name="analytics" size={24} color="#fab005" />
+                  <View style={styles.settingLabelContainer}>
+                    <Text style={styles.settingLabel}>RAG (Recuperación Aumentada)</Text>
+                    <Text style={styles.settingHint}>Contexto inteligente de tus conversaciones</Text>
+                  </View>
+                </View>
+                <Switch
+                  value={ragEnabled}
+                  onValueChange={setRagEnabled}
+                  trackColor={{ false: '#767577', true: '#fab005' }}
+                />
+              </View>
+
+              <View style={styles.warningBox}>
+                <Ionicons name="warning" size={20} color="#ff6b6b" />
+                <Text style={styles.warningText}>
+                  {isEncrypted 
+                    ? '⚠️ E2E activa: RAG opera sobre texto cifrado'
+                    : '✅ Sin E2E: RAG funciona completamente'}
+                </Text>
+              </View>
+
               <TouchableOpacity
                 style={styles.saveButton}
                 onPress={saveUserSettings}
@@ -1835,5 +1870,35 @@ const styles = StyleSheet.create({
   },
   pdfButtonText: {
     color: '#e64980',
+  },
+  dividerSettings: {
+    height: 1,
+    backgroundColor: '#e9ecef',
+    marginVertical: 16,
+  },
+  settingLabelContainer: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  settingHint: {
+    fontSize: 11,
+    color: '#999',
+    marginTop: 2,
+  },
+  warningBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#fff5f5',
+    padding: 12,
+    borderRadius: 10,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#ffe0e0',
+  },
+  warningText: {
+    fontSize: 12,
+    color: '#666',
+    marginLeft: 8,
+    flex: 1,
   },
 });
