@@ -662,10 +662,27 @@ async def update_sistema_triadico(user_id: str, updates: Dict):
     """Actualiza el estado del sistema triádico"""
     try:
         sistema_collection = db["sistema_triadico"]
-        updates["ultima_actualizacion"] = datetime.now().isoformat()
+        
+        # Separar operaciones $inc de las normales
+        inc_ops = {}
+        set_ops = {}
+        
+        for key, value in updates.items():
+            if key == "$inc":
+                inc_ops = value
+            else:
+                set_ops[key] = value
+        
+        set_ops["ultima_actualizacion"] = datetime.now().isoformat()
+        
+        # Construir la operación de actualización
+        update_op = {"$set": set_ops}
+        if inc_ops:
+            update_op["$inc"] = inc_ops
+        
         sistema_collection.update_one(
             {"user_id": user_id},
-            {"$set": updates},
+            update_op,
             upsert=True
         )
     except Exception as e:
@@ -707,10 +724,13 @@ async def guardar_recuerdo_fuerte(user_id: str, contenido: str, emocion: str):
         }
         recuerdos_collection.insert_one(recuerdo)
         
-        # Actualizar contador
-        await update_sistema_triadico(user_id, {
-            "$inc": {"estadisticas.momentos_significativos": 1}
-        })
+        # Actualizar contador usando $inc correctamente
+        sistema_collection = db["sistema_triadico"]
+        sistema_collection.update_one(
+            {"user_id": user_id},
+            {"$inc": {"estadisticas.momentos_significativos": 1}},
+            upsert=True
+        )
     except Exception as e:
         print(f"Error guardando recuerdo: {e}")
 
