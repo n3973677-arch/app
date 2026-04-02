@@ -13,7 +13,7 @@ import re
 import hashlib
 import io
 from contextlib import asynccontextmanager
-from pymongo import MongoClient
+from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 import requests
@@ -511,18 +511,19 @@ def generar_respuesta_poeta() -> str:
 async def lifespan(app: FastAPI):
     global mongo_client, db
     
-    mongo_client = MongoClient(MONGO_URL)
+    mongo_client = AsyncIOMotorClient(MONGO_URL)
     db = mongo_client[DB_NAME]
     
     try:
-        db["user_memory"].create_index([("user_id", 1)])
-        db["user_settings"].create_index([("user_id", 1)], unique=True)
-        db["sistema_triadico"].create_index([("user_id", 1)], unique=True)
-        db["recuerdos_fuertes"].create_index([("user_id", 1)])
+        # Las operaciones de índice ahora son 'awaitable'
+        await db["user_memory"].create_index([("user_id", 1)])
+        await db["user_settings"].create_index([("user_id", 1)], unique=True)
+        await db["sistema_triadico"].create_index([("user_id", 1)], unique=True)
+        await db["recuerdos_fuertes"].create_index([("user_id", 1)])
     except Exception as e:
         print(f"Index creation note: {e}")
     
-    print("✅ El Lugar Unificado - Backend Iniciado")
+    print("✅ El Lugar Unificado - Conexión Asíncrona Iniciada")
     
     yield
     
@@ -616,7 +617,7 @@ async def get_sistema_triadico(user_id: str) -> Dict:
     """Obtiene o crea el estado del sistema triádico"""
     try:
         sistema_collection = db["sistema_triadico"]
-        sistema = sistema_collection.find_one({"user_id": user_id}, {"_id": 0})
+        sistema = await sistema_collection.find_one({"user_id": user_id}, {"_id": 0})
         
         if sistema:
             return sistema
@@ -651,7 +652,7 @@ async def get_sistema_triadico(user_id: str) -> Dict:
             "creado_en": datetime.now().isoformat()
         }
         
-        sistema_collection.insert_one(nuevo_sistema)
+        await sistema_collection.insert_one(nuevo_sistema)
         return nuevo_sistema
         
     except Exception as e:
@@ -680,7 +681,7 @@ async def update_sistema_triadico(user_id: str, updates: Dict):
         if inc_ops:
             update_op["$inc"] = inc_ops
         
-        sistema_collection.update_one(
+        await sistema_collection.update_one(
             {"user_id": user_id},
             update_op,
             upsert=True
@@ -722,11 +723,11 @@ async def guardar_recuerdo_fuerte(user_id: str, contenido: str, emocion: str):
             "emocion": emocion,
             "timestamp": datetime.now().isoformat()
         }
-        recuerdos_collection.insert_one(recuerdo)
+        await recuerdos_collection.insert_one(recuerdo)
         
         # Actualizar contador usando $inc correctamente
         sistema_collection = db["sistema_triadico"]
-        sistema_collection.update_one(
+        await sistema_collection.update_one(
             {"user_id": user_id},
             {"$inc": {"estadisticas.momentos_significativos": 1}},
             upsert=True
@@ -738,10 +739,11 @@ async def obtener_recuerdos_fuertes(user_id: str, limit: int = 5) -> List[Dict]:
     """Obtiene los recuerdos fuertes más recientes"""
     try:
         recuerdos_collection = db["recuerdos_fuertes"]
-        recuerdos = list(recuerdos_collection.find(
+        cursor = recuerdos_collection.find(
             {"user_id": user_id},
             {"_id": 0}
-        ).sort("timestamp", -1).limit(limit))
+        ).sort("timestamp", -1).limit(limit)
+        recuerdos = await cursor.to_list(length=limit)
         return recuerdos
     except Exception as e:
         print(f"Error obteniendo recuerdos: {e}")
@@ -754,10 +756,11 @@ async def obtener_recuerdos_fuertes(user_id: str, limit: int = 5) -> List[Dict]:
 async def get_user_memories(user_id: str, limit: int = 20) -> List[Dict]:
     try:
         memory_collection = db["user_memory"]
-        memories = list(memory_collection.find(
+        cursor = memory_collection.find(
             {"user_id": user_id},
             {"_id": 0}
-        ).sort("created_at", -1).limit(limit))
+        ).sort("created_at", -1).limit(limit)
+        memories = await cursor.to_list(length=limit)
         return memories
     except Exception as e:
         return []
@@ -771,7 +774,7 @@ async def save_user_memory(user_id: str, fact: str, category: str = "general"):
             "category": category,
             "created_at": datetime.now().isoformat()
         }
-        memory_collection.insert_one(memory)
+        await memory_collection.insert_one(memory)
         return True
     except Exception as e:
         return False
@@ -848,7 +851,7 @@ async def search_brave(query: str, api_key: str) -> Dict:
 async def get_user_settings(user_id: str) -> Dict:
     try:
         settings_collection = db["user_settings"]
-        settings = settings_collection.find_one({"user_id": user_id}, {"_id": 0})
+        settings = await settings_collection.find_one({"user_id": user_id}, {"_id": 0})
         if settings:
             return settings
         return {
@@ -1032,10 +1035,11 @@ Usuario: {text}"""
             ).with_model("openai", "gpt-4o-mini")
             
             messages_collection = db["messages"]
-            recent_messages = list(messages_collection.find(
+            cursor = messages_collection.find(
                 {"user_id": user_id},
                 {"_id": 0, "role": 1, "content": 1}
-            ).sort("timestamp", -1).limit(10))
+            ).sort("timestamp", -1).limit(10)
+            recent_messages = await cursor.to_list(length=10)
             recent_messages.reverse()
             
             conversation_context = ""
@@ -1211,7 +1215,7 @@ async def send_message(request: MessageRequest):
             "image_base64": request.image_base64,
             "video_base64": request.video_base64
         }
-        messages_collection.insert_one(user_message)
+        await messages_collection.insert_one(user_message)
         
         result = await generate_triadic_response(
             request.user_id,
@@ -1239,7 +1243,7 @@ async def send_message(request: MessageRequest):
             "timestamp": datetime.now().isoformat(),
             "sources": sources
         }
-        messages_collection.insert_one(assistant_message)
+        await messages_collection.insert_one(assistant_message)
         
         return MessageResponse(
             role="assistant",
@@ -1275,7 +1279,7 @@ async def add_memory(memory: MemoryItem):
 async def clear_memories(user_id: str):
     try:
         memory_collection = db["user_memory"]
-        result = memory_collection.delete_many({"user_id": user_id})
+        result = await memory_collection.delete_many({"user_id": user_id})
         return {"success": True, "deleted_count": result.deleted_count}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1294,7 +1298,7 @@ async def save_settings(settings: UserSettingsRequest):
         settings_collection = db["user_settings"]
         settings_data = settings.dict()
         settings_data["updated_at"] = datetime.now().isoformat()
-        settings_collection.update_one(
+        await settings_collection.update_one(
             {"user_id": settings.user_id},
             {"$set": settings_data},
             upsert=True
@@ -1352,10 +1356,11 @@ Responde basándote en el documento."""
 async def get_history(user_id: str, limit: int = 50):
     try:
         messages_collection = db["messages"]
-        messages = list(messages_collection.find(
+        cursor = messages_collection.find(
             {"user_id": user_id},
             {"_id": 0}
-        ).sort("timestamp", 1).limit(limit))
+        ).sort("timestamp", 1).limit(limit)
+        messages = await cursor.to_list(length=limit)
         return {"messages": messages}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -1364,10 +1369,10 @@ async def get_history(user_id: str, limit: int = 50):
 async def clear_history(request: ClearHistoryRequest):
     try:
         messages_collection = db["messages"]
-        result = messages_collection.delete_many({"user_id": request.user_id})
+        result = await messages_collection.delete_many({"user_id": request.user_id})
         
         # También limpiar recuerdos
-        db["recuerdos_fuertes"].delete_many({"user_id": request.user_id})
+        await db["recuerdos_fuertes"].delete_many({"user_id": request.user_id})
         
         return {"success": True, "deleted_count": result.deleted_count}
     except Exception as e:
@@ -1377,10 +1382,11 @@ async def clear_history(request: ClearHistoryRequest):
 async def export_conversations(request: ExportRequest):
     try:
         messages_collection = db["messages"]
-        messages = list(messages_collection.find(
+        cursor = messages_collection.find(
             {"user_id": request.user_id},
             {"_id": 0}
-        ).sort("timestamp", 1))
+        ).sort("timestamp", 1)
+        messages = await cursor.to_list(length=1000)
         
         if request.format == "txt":
             text_content = f"=== EL LUGAR UNIFICADO - CONVERSACIONES ===\n"
@@ -1501,10 +1507,11 @@ async def backup_database(request: ClearHistoryRequest):
     try:
         messages_collection = db["messages"]
         
-        user_messages = list(messages_collection.find(
+        cursor = messages_collection.find(
             {"user_id": request.user_id},
             {"_id": 0}
-        ).sort("timestamp", 1))
+        ).sort("timestamp", 1)
+        user_messages = await cursor.to_list(length=1000)
         
         sistema = await get_sistema_triadico(request.user_id)
         recuerdos = await obtener_recuerdos_fuertes(request.user_id, limit=100)
@@ -1519,7 +1526,7 @@ async def backup_database(request: ClearHistoryRequest):
         }
         
         backups_collection = db["backups"]
-        result = backups_collection.insert_one(backup)
+        result = await backups_collection.insert_one(backup)
         
         return {
             "success": True,
@@ -1534,10 +1541,11 @@ async def backup_database(request: ClearHistoryRequest):
 async def list_backups(user_id: str):
     try:
         backups_collection = db["backups"]
-        backups = list(backups_collection.find(
+        cursor = backups_collection.find(
             {"user_id": user_id},
             {"_id": 1, "backup_date": 1, "message_count": 1}
-        ).sort("backup_date", -1).limit(20))
+        ).sort("backup_date", -1).limit(20)
+        backups = await cursor.to_list(length=20)
         
         for backup in backups:
             backup["backup_id"] = str(backup.pop("_id"))
