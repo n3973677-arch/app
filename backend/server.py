@@ -17,6 +17,7 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 import requests
+import httpx
 from reportlab.lib.pagesizes import letter
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -877,34 +878,34 @@ async def get_user_settings(user_id: str) -> Dict:
 # ============================================================================
 
 async def analyze_image_with_llama(image_base64: str, prompt: str) -> str:
-    """Analizar imagen usando Puter.js - SIN FILTROS"""
-    try:
-        url = "https://api.puter.com/drivers/call"
-        image_data_url = f"data:image/jpeg;base64,{image_base64}"
-        
-        payload = {
-            "interface": "puter-chat-completion",
-            "driver": "anthropic-claude",
-            "method": "complete",
-            "args": {
-                "messages": [{
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image", "image": image_data_url}
-                    ]
-                }]
-            }
+    """Analizar imagen usando Puter.js con httpx asíncrono - SIN FILTROS"""
+    url = "https://api.puter.com/drivers/call"
+    image_data_url = f"data:image/jpeg;base64,{image_base64}"
+    
+    payload = {
+        "interface": "puter-chat-completion",
+        "driver": "anthropic-claude",
+        "method": "complete",
+        "args": {
+            "messages": [{
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image", "image": image_data_url}
+                ]
+            }]
         }
-        
-        response = requests.post(url, json=payload, timeout=30)
-        
-        if response.status_code == 200:
-            result = response.json()
-            return result.get("message", {}).get("content", "No se pudo analizar")
-        return "[Análisis en proceso]"
+    }
+
+    try:
+        async with httpx.AsyncClient() as client:
+            response = await client.post(url, json=payload, timeout=40.0)
+            if response.status_code == 200:
+                result = response.json()
+                return result.get("message", {}).get("content", "Error en contenido")
+            return f"Error del servidor: {response.status_code}"
     except Exception as e:
-        return f"Imagen recibida. Error temporal: {str(e)[:50]}"
+        return f"Error de conexión: {str(e)[:50]}"
 
 # ============================================================================
 # GENERACIÓN DE RESPUESTAS
