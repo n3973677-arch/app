@@ -117,6 +117,14 @@ export default function ChatScreen() {
   const [isEncrypted, setIsEncrypted] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
+  
+  // Admin Panel State
+  const [invitations, setInvitations] = useState<any[]>([]);
+  const [users, setUsers] = useState<any[]>([]);
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [newInvitationUses, setNewInvitationUses] = useState('5');
+  const [invitationNotes, setInvitationNotes] = useState('');
+  const [lastCreatedInvitation, setLastCreatedInvitation] = useState<any>(null);
 
   // Premium Features State
   const [personalities, setPersonalities] = useState<Personality[]>([]);
@@ -214,6 +222,118 @@ export default function ChatScreen() {
         }
       ]
     );
+  };
+
+  // Admin Functions
+  const loadAdminData = async () => {
+    if (userData?.role !== 'admin') return;
+    
+    setAdminLoading(true);
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      
+      // Load invitations
+      const invRes = await fetch(`${BACKEND_URL}/api/auth/invitations`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const invData = await invRes.json();
+      if (invData.success) {
+        setInvitations(invData.invitations || []);
+      }
+      
+      // Load users
+      const usersRes = await fetch(`${BACKEND_URL}/api/auth/users`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      const usersData = await usersRes.json();
+      if (usersData.success) {
+        setUsers(usersData.users || []);
+      }
+    } catch (error) {
+      console.error('Error loading admin data:', error);
+    } finally {
+      setAdminLoading(false);
+    }
+  };
+
+  const createInvitation = async () => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const response = await fetch(`${BACKEND_URL}/api/auth/create-invitation`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          max_uses: parseInt(newInvitationUses) || 5,
+          notes: invitationNotes
+        })
+      });
+      
+      const data = await response.json();
+      if (data.code) {
+        setLastCreatedInvitation(data);
+        Alert.alert(
+          '✅ Invitación Creada',
+          `Código: ${data.code}\n\nExpira: ${new Date(data.expires_at).toLocaleString()}`,
+          [{ text: 'OK' }]
+        );
+        setInvitationNotes('');
+        loadAdminData();
+      }
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo crear la invitación');
+    }
+  };
+
+  const toggleUserStatus = async (email: string) => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const response = await fetch(`${BACKEND_URL}/api/auth/toggle-user/${email}`, {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}` }
+      });
+      
+      const data = await response.json();
+      if (data.success) {
+        Alert.alert('✅', data.message);
+        loadAdminData();
+      }
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo cambiar el estado');
+    }
+  };
+
+  const revokeInvitation = async (code: string) => {
+    Alert.alert(
+      'Revocar Invitación',
+      `¿Revocar código ${code}?`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Revocar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const token = await AsyncStorage.getItem('auth_token');
+              await fetch(`${BACKEND_URL}/api/auth/invitation/${code}`, {
+                method: 'DELETE',
+                headers: { 'Authorization': `Bearer ${token}` }
+              });
+              loadAdminData();
+            } catch (error) {
+              Alert.alert('Error', 'No se pudo revocar');
+            }
+          }
+        }
+      ]
+    );
+  };
+
+  const openAdminPanel = () => {
+    loadAdminData();
+    setShowAdminPanel(true);
   };
 
   const checkEncryptionSetup = async () => {
@@ -844,7 +964,7 @@ export default function ChatScreen() {
           <View style={styles.headerActions}>
             {userData?.role === 'admin' && (
               <TouchableOpacity
-                onPress={() => setShowAdminPanel(true)}
+                onPress={openAdminPanel}
                 style={[styles.headerIcon, styles.adminIcon]}
               >
                 <Ionicons name="shield" size={20} color={COLORS.gold} />
@@ -1213,6 +1333,117 @@ export default function ChatScreen() {
               </TouchableOpacity>
             </View>
           </TouchableOpacity>
+        </Modal>
+
+        {/* Admin Panel Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showAdminPanel}
+          onRequestClose={() => setShowAdminPanel(false)}
+        >
+          <View style={styles.adminModalOverlay}>
+            <View style={styles.adminModal}>
+              <View style={styles.adminHeader}>
+                <Text style={styles.adminTitle}>👑 Panel de Admin</Text>
+                <TouchableOpacity onPress={() => setShowAdminPanel(false)}>
+                  <Ionicons name="close" size={24} color={COLORS.text} />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView style={styles.adminContent}>
+                {/* Create Invitation Section */}
+                <View style={styles.adminSection}>
+                  <Text style={styles.adminSectionTitle}>🎫 Nueva Invitación</Text>
+                  
+                  <View style={styles.adminInputRow}>
+                    <Text style={styles.adminLabel}>Usos máximos:</Text>
+                    <TextInput
+                      style={styles.adminInput}
+                      value={newInvitationUses}
+                      onChangeText={setNewInvitationUses}
+                      keyboardType="numeric"
+                      placeholderTextColor={COLORS.textMuted}
+                    />
+                  </View>
+                  
+                  <TextInput
+                    style={styles.adminInputFull}
+                    value={invitationNotes}
+                    onChangeText={setInvitationNotes}
+                    placeholder="Notas (opcional)"
+                    placeholderTextColor={COLORS.textMuted}
+                  />
+                  
+                  <TouchableOpacity style={styles.adminButton} onPress={createInvitation}>
+                    <Ionicons name="add-circle" size={20} color={COLORS.background} />
+                    <Text style={styles.adminButtonText}>Crear Invitación</Text>
+                  </TouchableOpacity>
+
+                  {lastCreatedInvitation && (
+                    <View style={styles.lastInvitation}>
+                      <Text style={styles.lastInvitationLabel}>Última creada:</Text>
+                      <Text style={styles.lastInvitationCode}>{lastCreatedInvitation.code}</Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* Active Invitations */}
+                <View style={styles.adminSection}>
+                  <Text style={styles.adminSectionTitle}>📋 Invitaciones Activas</Text>
+                  {adminLoading ? (
+                    <ActivityIndicator color={COLORS.gold} />
+                  ) : invitations.length === 0 ? (
+                    <Text style={styles.emptyText}>No hay invitaciones</Text>
+                  ) : (
+                    invitations.filter(inv => inv.is_active).map((inv, idx) => (
+                      <View key={idx} style={styles.invitationItem}>
+                        <View style={styles.invitationInfo}>
+                          <Text style={styles.invitationCode}>{inv.code}</Text>
+                          <Text style={styles.invitationMeta}>
+                            Usos: {inv.uses}/{inv.max_uses}
+                          </Text>
+                        </View>
+                        <TouchableOpacity onPress={() => revokeInvitation(inv.code)}>
+                          <Ionicons name="trash" size={18} color={COLORS.error} />
+                        </TouchableOpacity>
+                      </View>
+                    ))
+                  )}
+                </View>
+
+                {/* Users List */}
+                <View style={styles.adminSection}>
+                  <Text style={styles.adminSectionTitle}>👥 Usuarios ({users.length})</Text>
+                  {users.map((user, idx) => (
+                    <View key={idx} style={styles.userItem}>
+                      <View style={styles.userInfo}>
+                        <Text style={styles.userName}>
+                          {user.role === 'admin' ? '👑 ' : ''}{user.name}
+                        </Text>
+                        <Text style={styles.userEmail}>{user.email}</Text>
+                      </View>
+                      {user.role !== 'admin' && (
+                        <TouchableOpacity onPress={() => toggleUserStatus(user.email)}>
+                          <View style={[styles.statusBadge, user.is_active ? styles.statusActive : styles.statusInactive]}>
+                            <Text style={styles.statusText}>
+                              {user.is_active ? 'Activo' : 'Inactivo'}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  ))}
+                </View>
+
+                {/* Logout Button */}
+                <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
+                  <Ionicons name="log-out" size={20} color={COLORS.error} />
+                  <Text style={styles.logoutText}>Cerrar Sesión</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </View>
         </Modal>
 
         {/* Sidebar Modal */}
@@ -2042,5 +2273,186 @@ const styles = StyleSheet.create({
     color: '#666',
     marginLeft: 8,
     flex: 1,
+  },
+  // Admin Panel Styles
+  adminModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+  },
+  adminModal: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+    marginTop: 50,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+  },
+  adminHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  adminTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: COLORS.gold,
+  },
+  adminContent: {
+    flex: 1,
+    padding: 16,
+  },
+  adminSection: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  adminSectionTitle: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: COLORS.text,
+    marginBottom: 16,
+  },
+  adminInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  adminLabel: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    marginRight: 12,
+    width: 100,
+  },
+  adminInput: {
+    flex: 1,
+    backgroundColor: COLORS.surfaceLight,
+    padding: 12,
+    borderRadius: 8,
+    color: COLORS.text,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  adminInputFull: {
+    backgroundColor: COLORS.surfaceLight,
+    padding: 12,
+    borderRadius: 8,
+    color: COLORS.text,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  adminButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.gold,
+    padding: 14,
+    borderRadius: 12,
+  },
+  adminButtonText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: COLORS.background,
+    marginLeft: 8,
+  },
+  lastInvitation: {
+    marginTop: 12,
+    padding: 12,
+    backgroundColor: 'rgba(212, 175, 55, 0.15)',
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  lastInvitationLabel: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+  },
+  lastInvitationCode: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: COLORS.gold,
+    marginTop: 4,
+  },
+  invitationItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 12,
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  invitationInfo: {
+    flex: 1,
+  },
+  invitationCode: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: COLORS.gold,
+  },
+  invitationMeta: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  userItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 12,
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 8,
+    marginBottom: 8,
+  },
+  userInfo: {
+    flex: 1,
+  },
+  userName: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  userEmail: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
+  },
+  statusBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 12,
+  },
+  statusActive: {
+    backgroundColor: 'rgba(74, 222, 128, 0.2)',
+  },
+  statusInactive: {
+    backgroundColor: 'rgba(248, 113, 113, 0.2)',
+  },
+  statusText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  emptyText: {
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    padding: 16,
+  },
+  logoutButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 16,
+    marginTop: 8,
+    marginBottom: 32,
+  },
+  logoutText: {
+    fontSize: 16,
+    color: COLORS.error,
+    marginLeft: 8,
   },
 });
