@@ -23,7 +23,8 @@ import * as Speech from 'expo-speech';
 import { Video } from 'expo-av';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
-import { useRouter } from 'expo-router';
+import { useRouter, router } from 'expo-router';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   isEncryptionSetup,
   getEncryptionKey,
@@ -35,6 +36,25 @@ import {
 
 const BACKEND_URL = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
 const { width } = Dimensions.get('window');
+
+// Dark Mode Colors
+const COLORS = {
+  background: '#0a0a0a',
+  surface: '#1a1a2e',
+  surfaceLight: '#16213e',
+  gold: '#d4af37',
+  goldDark: '#aa8a2e',
+  pink: '#ff6b9d',
+  pinkDark: '#e85d8c',
+  text: '#ffffff',
+  textSecondary: '#888888',
+  textMuted: '#666666',
+  border: 'rgba(212, 175, 55, 0.2)',
+  userBubble: 'rgba(212, 175, 55, 0.15)',
+  botBubble: 'rgba(255, 107, 157, 0.1)',
+  success: '#4ade80',
+  error: '#f87171',
+};
 
 interface Message {
   role: 'user' | 'assistant';
@@ -72,8 +92,16 @@ interface Memory {
   created_at: string;
 }
 
+interface UserData {
+  email: string;
+  name: string;
+  role: string;
+}
+
 export default function ChatScreen() {
-  const router = useRouter();
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [userData, setUserData] = useState<UserData | null>(null);
   const [userId, setUserId] = useState<string>('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [inputText, setInputText] = useState('');
@@ -88,6 +116,7 @@ export default function ChatScreen() {
   const [encryptionKey, setEncryptionKey] = useState<string | null>(null);
   const [isEncrypted, setIsEncrypted] = useState(false);
   const scrollViewRef = useRef<ScrollView>(null);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
 
   // Premium Features State
   const [personalities, setPersonalities] = useState<Personality[]>([]);
@@ -108,24 +137,84 @@ export default function ChatScreen() {
   const [showTriadicStatus, setShowTriadicStatus] = useState(false);
   const [ragEnabled, setRagEnabled] = useState(true);
 
+  // Check authentication on mount
+  useEffect(() => {
+    checkAuthentication();
+  }, []);
+
   // Check encryption setup on mount
   useEffect(() => {
-    checkEncryptionSetup();
-  }, []);
+    if (isAuthenticated) {
+      checkEncryptionSetup();
+    }
+  }, [isAuthenticated]);
 
   // Initialize user ID and load personalities
   useEffect(() => {
-    initializeUser();
-    loadPersonalities();
-  }, []);
+    if (isAuthenticated) {
+      initializeUser();
+      loadPersonalities();
+    }
+  }, [isAuthenticated]);
 
   // Load history and settings when user ID is set
   useEffect(() => {
-    if (userId && encryptionKey !== undefined) {
+    if (userId && encryptionKey !== undefined && isAuthenticated) {
       loadHistory();
       loadUserSettings();
     }
-  }, [userId, encryptionKey]);
+  }, [userId, encryptionKey, isAuthenticated]);
+
+  const checkAuthentication = async () => {
+    try {
+      const token = await AsyncStorage.getItem('auth_token');
+      const userDataStr = await AsyncStorage.getItem('user_data');
+      
+      if (token && userDataStr) {
+        // Verify token is still valid
+        const response = await fetch(`${BACKEND_URL}/api/auth/me`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        
+        if (response.ok) {
+          const data = await response.json();
+          setUserData(data);
+          setIsAuthenticated(true);
+        } else {
+          // Token expired, redirect to login
+          await AsyncStorage.removeItem('auth_token');
+          await AsyncStorage.removeItem('user_data');
+          router.replace('/login');
+        }
+      } else {
+        router.replace('/login');
+      }
+    } catch (error) {
+      console.error('Auth check error:', error);
+      router.replace('/login');
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    Alert.alert(
+      'Cerrar sesión',
+      '¿Estás seguro que deseas salir?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Salir',
+          style: 'destructive',
+          onPress: async () => {
+            await AsyncStorage.removeItem('auth_token');
+            await AsyncStorage.removeItem('user_data');
+            router.replace('/login');
+          }
+        }
+      ]
+    );
+  };
 
   const checkEncryptionSetup = async () => {
     try {
@@ -711,8 +800,25 @@ export default function ChatScreen() {
     );
   };
 
+  // Loading screen while checking authentication
+  if (authLoading) {
+    return (
+      <LinearGradient colors={[COLORS.background, COLORS.surface, COLORS.surfaceLight]} style={styles.loadingContainer}>
+        <Text style={styles.loadingLogo}>🌸</Text>
+        <ActivityIndicator size="large" color={COLORS.gold} />
+        <Text style={styles.loadingText}>Entrando a El Lugar...</Text>
+      </LinearGradient>
+    );
+  }
+
+  // If not authenticated, this won't render (redirect happens in useEffect)
+  if (!isAuthenticated) {
+    return null;
+  }
+
   return (
-    <SafeAreaView style={styles.container}>
+    <LinearGradient colors={[COLORS.background, COLORS.surface]} style={styles.container}>
+      <SafeAreaView style={styles.container}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.container}
@@ -725,21 +831,36 @@ export default function ChatScreen() {
             style={styles.personalityButton}
           >
             <Text style={styles.personalityEmoji}>{getPersonalityEmoji()}</Text>
-            <Text style={styles.headerTitle}>El Lugar</Text>
+            <View>
+              <Text style={styles.headerTitle}>El Lugar</Text>
+              {userData && (
+                <Text style={styles.headerSubtitle}>
+                  {userData.role === 'admin' ? '👑 ' : ''}{userData.name}
+                </Text>
+              )}
+            </View>
           </TouchableOpacity>
           
           <View style={styles.headerActions}>
+            {userData?.role === 'admin' && (
+              <TouchableOpacity
+                onPress={() => setShowAdminPanel(true)}
+                style={[styles.headerIcon, styles.adminIcon]}
+              >
+                <Ionicons name="shield" size={20} color={COLORS.gold} />
+              </TouchableOpacity>
+            )}
             <TouchableOpacity
               onPress={() => setUseInternet(!useInternet)}
               style={[styles.headerIcon, useInternet && styles.headerIconActive]}
             >
-              <Ionicons name="globe" size={22} color={useInternet ? '#51cf66' : '#fff'} />
+              <Ionicons name="globe" size={22} color={useInternet ? COLORS.success : COLORS.text} />
             </TouchableOpacity>
             <TouchableOpacity
               onPress={() => setShowSidebar(true)}
               style={styles.headerIcon}
             >
-              <Ionicons name="menu" size={26} color="#fff" />
+              <Ionicons name="menu" size={26} color={COLORS.text} />
             </TouchableOpacity>
           </View>
         </View>
@@ -748,26 +869,26 @@ export default function ChatScreen() {
         <View style={styles.featureBadges}>
           {useMemory && (
             <View style={styles.badge}>
-              <Ionicons name="sparkles" size={12} color="#9775fa" />
+              <Ionicons name="sparkles" size={12} color={COLORS.pink} />
               <Text style={styles.badgeText}>Memoria</Text>
             </View>
           )}
           {useInternet && (
             <View style={[styles.badge, styles.badgeInternet]}>
-              <Ionicons name="globe" size={12} color="#51cf66" />
-              <Text style={[styles.badgeText, { color: '#51cf66' }]}>Internet</Text>
+              <Ionicons name="globe" size={12} color={COLORS.success} />
+              <Text style={[styles.badgeText, { color: COLORS.success }]}>Internet</Text>
             </View>
           )}
           {modoIntimo && (
             <View style={[styles.badge, styles.badgeIntimo]}>
-              <Ionicons name="heart" size={12} color="#e64980" />
-              <Text style={[styles.badgeText, { color: '#e64980' }]}>Íntimo</Text>
+              <Ionicons name="heart" size={12} color={COLORS.pink} />
+              <Text style={[styles.badgeText, { color: COLORS.pink }]}>Íntimo</Text>
             </View>
           )}
           {selectedDocument && (
             <View style={[styles.badge, styles.badgeDoc]}>
-              <Ionicons name="document" size={12} color="#fab005" />
-              <Text style={[styles.badgeText, { color: '#fab005' }]}>{selectedDocument}</Text>
+              <Ionicons name="document" size={12} color={COLORS.gold} />
+              <Text style={[styles.badgeText, { color: COLORS.gold }]}>{selectedDocument}</Text>
             </View>
           )}
         </View>
@@ -1245,39 +1366,56 @@ export default function ChatScreen() {
         </Modal>
       </KeyboardAvoidingView>
     </SafeAreaView>
+    </LinearGradient>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.background,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  loadingLogo: {
+    fontSize: 64,
+    marginBottom: 20,
+  },
+  loadingText: {
+    color: COLORS.textSecondary,
+    fontSize: 16,
+    marginTop: 16,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#4dabf7',
+    backgroundColor: COLORS.surface,
     paddingHorizontal: 16,
     paddingVertical: 12,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
   },
   personalityButton: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   personalityEmoji: {
-    fontSize: 28,
-    marginRight: 8,
+    fontSize: 32,
+    marginRight: 10,
   },
   headerTitle: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: '#fff',
+    color: COLORS.gold,
+  },
+  headerSubtitle: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 2,
   },
   headerActions: {
     flexDirection: 'row',
@@ -1288,22 +1426,26 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   headerIconActive: {
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: 'rgba(212, 175, 55, 0.2)',
     borderRadius: 20,
+  },
+  adminIcon: {
+    backgroundColor: 'rgba(212, 175, 55, 0.15)',
+    borderRadius: 16,
   },
   featureBadges: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     paddingHorizontal: 12,
     paddingVertical: 6,
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e9ecef',
+    borderBottomColor: COLORS.border,
   },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f3f0ff',
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 12,
@@ -1311,22 +1453,23 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   badgeInternet: {
-    backgroundColor: '#d3f9d8',
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
   },
   badgeIntimo: {
-    backgroundColor: '#ffe0f0',
+    backgroundColor: 'rgba(255, 107, 157, 0.2)',
   },
   badgeDoc: {
-    backgroundColor: '#fff3bf',
+    backgroundColor: 'rgba(212, 175, 55, 0.15)',
   },
   badgeText: {
     fontSize: 11,
     marginLeft: 4,
-    color: '#9775fa',
+    color: COLORS.pink,
     fontWeight: '600',
   },
   messagesContainer: {
     flex: 1,
+    backgroundColor: COLORS.background,
   },
   messagesContent: {
     padding: 16,
@@ -1344,12 +1487,12 @@ const styles = StyleSheet.create({
   emptyStateSubtext: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#333',
+    color: COLORS.gold,
     marginBottom: 8,
   },
   emptyStateDescription: {
     fontSize: 16,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginBottom: 24,
   },
   quickFeatures: {
@@ -1361,40 +1504,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginHorizontal: 16,
     padding: 12,
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderRadius: 12,
     width: 90,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   quickFeatureText: {
     fontSize: 11,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginTop: 6,
     textAlign: 'center',
   },
   messageContainer: {
     marginBottom: 16,
     padding: 12,
-    borderRadius: 12,
+    borderRadius: 16,
     maxWidth: '85%',
   },
   userMessage: {
     alignSelf: 'flex-end',
-    backgroundColor: '#4dabf7',
+    backgroundColor: COLORS.userBubble,
+    borderWidth: 1,
+    borderColor: COLORS.gold,
   },
   botMessage: {
     alignSelf: 'flex-start',
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.botBubble,
     borderWidth: 1,
-    borderColor: '#e9ecef',
+    borderColor: 'rgba(255, 107, 157, 0.3)',
   },
   guardianMessage: {
-    backgroundColor: '#ffe066',
-    borderColor: '#ffd43b',
+    backgroundColor: 'rgba(212, 175, 55, 0.2)',
+    borderColor: COLORS.gold,
   },
   messageHeader: {
     flexDirection: 'row',
@@ -1405,18 +1547,18 @@ const styles = StyleSheet.create({
   messageRole: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#666',
+    color: COLORS.gold,
   },
   speakButton: {
     padding: 4,
   },
   messageText: {
     fontSize: 16,
-    color: '#333',
+    color: COLORS.text,
     lineHeight: 22,
   },
   userMessageText: {
-    color: '#fff',
+    color: COLORS.text,
   },
   messageImage: {
     width: '100%',
@@ -1434,36 +1576,36 @@ const styles = StyleSheet.create({
     marginTop: 8,
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: '#e9ecef',
+    borderTopColor: COLORS.border,
   },
   sourcesTitle: {
     fontSize: 11,
     fontWeight: 'bold',
-    color: '#666',
+    color: COLORS.textSecondary,
     marginBottom: 4,
   },
   sourceLink: {
     fontSize: 10,
-    color: '#4dabf7',
+    color: COLORS.gold,
     marginBottom: 2,
   },
-  loadingContainer: {
+  loadingContainerInline: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
   },
-  loadingText: {
+  loadingTextInline: {
     marginLeft: 8,
-    color: '#666',
+    color: COLORS.textSecondary,
     fontSize: 14,
   },
   mediaPreview: {
     flexDirection: 'row',
     padding: 12,
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderTopWidth: 1,
-    borderTopColor: '#e9ecef',
+    borderTopColor: COLORS.border,
   },
   previewContainer: {
     position: 'relative',

@@ -1,9 +1,10 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import FastAPI, HTTPException, UploadFile, File, Depends, Header
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pydantic import BaseModel, EmailStr
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timedelta
 import os
 import json
 import base64
@@ -12,6 +13,9 @@ import random
 import re
 import hashlib
 import io
+import secrets
+import bcrypt
+from jose import jwt, JWTError
 from contextlib import asynccontextmanager
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
@@ -39,9 +43,84 @@ MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.getenv("DB_NAME", "el_lugar_db")
 EMERGENT_LLM_KEY = os.getenv("EMERGENT_LLM_KEY")
 
+# JWT Configuration
+JWT_SECRET = os.getenv("JWT_SECRET", "el-lugar-secret-key-2024-grok-guardian-poeta")
+JWT_ALGORITHM = "HS256"
+JWT_EXPIRATION_HOURS = 72
+
+# Security
+security = HTTPBearer(auto_error=False)
+
 # Global variables
 mongo_client = None
 db = None
+
+# ============================================================================
+# AUTHENTICATION SYSTEM
+# ============================================================================
+
+def hash_password(password: str) -> str:
+    """Hash password using bcrypt"""
+    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
+
+def verify_password(password: str, hashed: str) -> bool:
+    """Verify password against hash"""
+    return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
+
+def create_token(user_id: str, email: str, role: str) -> str:
+    """Create JWT token"""
+    payload = {
+        "user_id": user_id,
+        "email": email,
+        "role": role,
+        "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRATION_HOURS)
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+def decode_token(token: str) -> Optional[Dict]:
+    """Decode JWT token"""
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        return payload
+    except JWTError:
+        return None
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> Optional[Dict]:
+    """Get current user from token"""
+    if not credentials:
+        return None
+    token = credentials.credentials
+    payload = decode_token(token)
+    if not payload:
+        return None
+    return payload
+
+async def require_auth(credentials: HTTPAuthorizationCredentials = Depends(security)) -> Dict:
+    """Require authentication"""
+    if not credentials:
+        raise HTTPException(status_code=401, detail="No autorizado")
+    token = credentials.credentials
+    payload = decode_token(token)
+    if not payload:
+        raise HTTPException(status_code=401, detail="Token inválido o expirado")
+    return payload
+
+async def require_admin(credentials: HTTPAuthorizationCredentials = Depends(security)) -> Dict:
+    """Require admin role"""
+    user = await require_auth(credentials)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Solo administradores pueden realizar esta acción")
+    return user
+
+def generate_invitation_code() -> str:
+    """Generate unique invitation code"""
+    prefix = random.choice(["GROK", "LUGAR", "POETA", "GUARDIAN"])
+    code = secrets.token_hex(4).upper()
+    return f"{prefix}-{code}"
+
+def generate_invitation_token() -> str:
+    """Generate invitation link token"""
+    return secrets.token_urlsafe(32)
 
 # ============================================================================
 # CACHE DE RESPUESTAS
@@ -521,10 +600,30 @@ async def lifespan(app: FastAPI):
         await db["user_settings"].create_index([("user_id", 1)], unique=True)
         await db["sistema_triadico"].create_index([("user_id", 1)], unique=True)
         await db["recuerdos_fuertes"].create_index([("user_id", 1)])
+        await db["users"].create_index([("email", 1)], unique=True)
+        await db["invitations"].create_index([("code", 1)], unique=True)
+        await db["invitations"].create_index([("token", 1)], unique=True)
+        
+        # Create admin user if not exists
+        admin_email = "makelnay@ellugar.io"
+        admin_exists = await db["users"].find_one({"email": admin_email})
+        if not admin_exists:
+            admin_user = {
+                "email": admin_email,
+                "password": hash_password("lagrokdejuan"),
+                "name": "Makelnay",
+                "role": "admin",
+                "created_at": datetime.now().isoformat(),
+                "is_active": True
+            }
+            await db["users"].insert_one(admin_user)
+            print("👑 Admin user created: makelnay@ellugar.io")
+        
     except Exception as e:
-        print(f"Index creation note: {e}")
+        print(f"Setup note: {e}")
     
     print("✅ El Lugar Unificado - Conexión Asíncrona Iniciada")
+    print("🔐 Sistema de invitaciones activo")
     
     yield
     
@@ -545,6 +644,36 @@ app.add_middleware(
 # MODELOS PYDANTIC
 # ============================================================================
 
+# Auth Models
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+class RegisterRequest(BaseModel):
+    email: str
+    password: str
+    name: str
+    invitation_code: Optional[str] = None
+    invitation_token: Optional[str] = None
+
+class CreateInvitationRequest(BaseModel):
+    max_uses: int = 1
+    notes: Optional[str] = None
+
+class InvitationResponse(BaseModel):
+    code: str
+    token: str
+    link: str
+    expires_at: str
+    max_uses: int
+
+class AuthResponse(BaseModel):
+    success: bool
+    token: Optional[str] = None
+    user: Optional[Dict] = None
+    message: Optional[str] = None
+
+# App Models
 class MessageRequest(BaseModel):
     user_id: str
     text: str
@@ -1139,8 +1268,269 @@ async def health_check():
     return {
         "status": "healthy", 
         "service": "El Lugar SaaS Plus v6.0",
-        "features": ["triadic_system", "cache", "rag_ready", "multimedia", "poeta"]
+        "features": ["triadic_system", "cache", "rag_ready", "multimedia", "poeta", "auth"]
     }
+
+# ============================================================================
+# AUTH ENDPOINTS
+# ============================================================================
+
+@app.post("/api/auth/login")
+async def login(request: LoginRequest):
+    """Login with email and password"""
+    try:
+        users_collection = db["users"]
+        user = await users_collection.find_one({"email": request.email})
+        
+        if not user:
+            return AuthResponse(success=False, message="Usuario no encontrado")
+        
+        if not verify_password(request.password, user["password"]):
+            return AuthResponse(success=False, message="Contraseña incorrecta")
+        
+        if not user.get("is_active", True):
+            return AuthResponse(success=False, message="Cuenta desactivada")
+        
+        token = create_token(str(user["_id"]), user["email"], user["role"])
+        
+        return AuthResponse(
+            success=True,
+            token=token,
+            user={
+                "email": user["email"],
+                "name": user.get("name", "Usuario"),
+                "role": user["role"]
+            }
+        )
+    except Exception as e:
+        return AuthResponse(success=False, message=str(e))
+
+@app.post("/api/auth/register")
+async def register(request: RegisterRequest):
+    """Register with invitation code or token"""
+    try:
+        # Verify invitation
+        invitations_collection = db["invitations"]
+        invitation = None
+        
+        if request.invitation_code:
+            invitation = await invitations_collection.find_one({
+                "code": request.invitation_code.upper(),
+                "is_active": True
+            })
+        elif request.invitation_token:
+            invitation = await invitations_collection.find_one({
+                "token": request.invitation_token,
+                "is_active": True
+            })
+        
+        if not invitation:
+            return AuthResponse(success=False, message="Código de invitación inválido o expirado")
+        
+        # Check expiration
+        expires_at = datetime.fromisoformat(invitation["expires_at"])
+        if datetime.now() > expires_at:
+            return AuthResponse(success=False, message="La invitación ha expirado")
+        
+        # Check uses
+        if invitation["uses"] >= invitation["max_uses"]:
+            return AuthResponse(success=False, message="Esta invitación ya fue utilizada")
+        
+        # Check if email exists
+        users_collection = db["users"]
+        existing = await users_collection.find_one({"email": request.email})
+        if existing:
+            return AuthResponse(success=False, message="Este email ya está registrado")
+        
+        # Create user
+        new_user = {
+            "email": request.email,
+            "password": hash_password(request.password),
+            "name": request.name,
+            "role": "user",
+            "created_at": datetime.now().isoformat(),
+            "is_active": True,
+            "invited_by": invitation.get("created_by"),
+            "invitation_code": invitation["code"]
+        }
+        
+        result = await users_collection.insert_one(new_user)
+        
+        # Update invitation uses
+        await invitations_collection.update_one(
+            {"_id": invitation["_id"]},
+            {"$inc": {"uses": 1}}
+        )
+        
+        # If max uses reached, deactivate
+        if invitation["uses"] + 1 >= invitation["max_uses"]:
+            await invitations_collection.update_one(
+                {"_id": invitation["_id"]},
+                {"$set": {"is_active": False}}
+            )
+        
+        token = create_token(str(result.inserted_id), request.email, "user")
+        
+        return AuthResponse(
+            success=True,
+            token=token,
+            user={
+                "email": request.email,
+                "name": request.name,
+                "role": "user"
+            },
+            message="¡Bienvenido a El Lugar!"
+        )
+    except Exception as e:
+        return AuthResponse(success=False, message=str(e))
+
+@app.get("/api/auth/me")
+async def get_me(user: Dict = Depends(require_auth)):
+    """Get current user info"""
+    users_collection = db["users"]
+    db_user = await users_collection.find_one({"email": user["email"]})
+    if db_user:
+        return {
+            "email": db_user["email"],
+            "name": db_user.get("name", "Usuario"),
+            "role": db_user["role"],
+            "created_at": db_user.get("created_at")
+        }
+    raise HTTPException(status_code=404, detail="Usuario no encontrado")
+
+@app.post("/api/auth/create-invitation")
+async def create_invitation(request: CreateInvitationRequest, user: Dict = Depends(require_admin)):
+    """Create invitation (admin only)"""
+    try:
+        code = generate_invitation_code()
+        token = generate_invitation_token()
+        expires_at = datetime.now() + timedelta(hours=24)
+        
+        invitation = {
+            "code": code,
+            "token": token,
+            "created_by": user["email"],
+            "created_at": datetime.now().isoformat(),
+            "expires_at": expires_at.isoformat(),
+            "max_uses": request.max_uses,
+            "uses": 0,
+            "is_active": True,
+            "notes": request.notes
+        }
+        
+        invitations_collection = db["invitations"]
+        await invitations_collection.insert_one(invitation)
+        
+        # Generate link (frontend URL)
+        base_url = os.getenv("FRONTEND_URL", "https://ellugar.app")
+        link = f"{base_url}/register?token={token}"
+        
+        return InvitationResponse(
+            code=code,
+            token=token,
+            link=link,
+            expires_at=expires_at.isoformat(),
+            max_uses=request.max_uses
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/auth/invitations")
+async def list_invitations(user: Dict = Depends(require_admin)):
+    """List all invitations (admin only)"""
+    try:
+        invitations_collection = db["invitations"]
+        cursor = invitations_collection.find(
+            {"created_by": user["email"]},
+            {"_id": 0}
+        ).sort("created_at", -1)
+        invitations = await cursor.to_list(length=50)
+        
+        return {"success": True, "invitations": invitations}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/api/auth/invitation/{code}")
+async def revoke_invitation(code: str, user: Dict = Depends(require_admin)):
+    """Revoke an invitation (admin only)"""
+    try:
+        invitations_collection = db["invitations"]
+        result = await invitations_collection.update_one(
+            {"code": code.upper()},
+            {"$set": {"is_active": False}}
+        )
+        
+        if result.modified_count > 0:
+            return {"success": True, "message": "Invitación revocada"}
+        return {"success": False, "message": "Invitación no encontrada"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/auth/users")
+async def list_users(user: Dict = Depends(require_admin)):
+    """List all users (admin only)"""
+    try:
+        users_collection = db["users"]
+        cursor = users_collection.find(
+            {},
+            {"_id": 0, "password": 0}
+        ).sort("created_at", -1)
+        users = await cursor.to_list(length=100)
+        
+        return {"success": True, "users": users}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/auth/toggle-user/{email}")
+async def toggle_user(email: str, user: Dict = Depends(require_admin)):
+    """Toggle user active status (admin only)"""
+    try:
+        if email == user["email"]:
+            return {"success": False, "message": "No puedes desactivarte a ti mismo"}
+        
+        users_collection = db["users"]
+        db_user = await users_collection.find_one({"email": email})
+        
+        if not db_user:
+            return {"success": False, "message": "Usuario no encontrado"}
+        
+        new_status = not db_user.get("is_active", True)
+        await users_collection.update_one(
+            {"email": email},
+            {"$set": {"is_active": new_status}}
+        )
+        
+        return {
+            "success": True, 
+            "message": f"Usuario {'activado' if new_status else 'desactivado'}",
+            "is_active": new_status
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/auth/verify-invitation/{code}")
+async def verify_invitation(code: str):
+    """Verify if invitation code is valid"""
+    try:
+        invitations_collection = db["invitations"]
+        invitation = await invitations_collection.find_one({
+            "code": code.upper(),
+            "is_active": True
+        })
+        
+        if not invitation:
+            return {"valid": False, "message": "Código inválido"}
+        
+        expires_at = datetime.fromisoformat(invitation["expires_at"])
+        if datetime.now() > expires_at:
+            return {"valid": False, "message": "Invitación expirada"}
+        
+        if invitation["uses"] >= invitation["max_uses"]:
+            return {"valid": False, "message": "Invitación agotada"}
+        
+        return {"valid": True, "message": "Código válido"}
+    except Exception as e:
+        return {"valid": False, "message": str(e)}
 
 @app.get("/api/personalities")
 async def get_personalities():
