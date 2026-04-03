@@ -20,13 +20,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Speech from 'expo-speech';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import { useAudioRecorder, RecordingPresets, AudioModule } from 'expo-audio';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter, router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import {
   isEncryptionSetup,
   getEncryptionKey,
@@ -966,19 +966,31 @@ export default function ChatScreen() {
       const data = await response.json();
       
       if (data.success) {
-        if (format === 'pdf' && data.html_content) {
-          Alert.alert(
-            '📄 PDF Generado',
-            `Se generaron ${data.message_count} mensajes.\n\nEl contenido PDF está listo para descargar.`,
-            [
-              { text: 'OK' }
-            ]
-          );
+        const fileName = `ElLugar_${new Date().toISOString().slice(0,10)}.${format}`;
+        const fileUri = `${FileSystem.cacheDirectory}${fileName}`;
+
+        if (format === 'pdf' && data.pdf_base64) {
+          await FileSystem.writeAsStringAsync(fileUri, data.pdf_base64, {
+            encoding: FileSystem.EncodingType.Base64,
+          });
+        } else if (format === 'txt' && data.content) {
+          await FileSystem.writeAsStringAsync(fileUri, data.content, {
+            encoding: FileSystem.EncodingType.UTF8,
+          });
+        }
+
+        const canShare = await Sharing.isAvailableAsync();
+        if (canShare) {
+          await Sharing.shareAsync(fileUri, {
+            mimeType: format === 'pdf' ? 'application/pdf' : 'text/plain',
+            dialogTitle: `Compartir conversaciones (${format.toUpperCase()})`,
+          });
         } else {
-          Alert.alert('📄 Exportado', `Total de mensajes: ${data.message_count}`);
+          Alert.alert('📄 Exportado', `${data.message_count} mensajes guardados en caché`);
         }
       }
     } catch (error) {
+      console.error('Export error:', error);
       Alert.alert('Error', 'No se pudo exportar');
     } finally {
       setExportLoading(false);
@@ -1782,6 +1794,70 @@ export default function ChatScreen() {
               <TouchableOpacity
                 style={styles.closeButton}
                 onPress={() => setShowSidebar(false)}
+              >
+                <Text style={styles.closeButtonText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Conversations Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showConversationsModal}
+          onRequestClose={() => setShowConversationsModal(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowConversationsModal(false)}
+          >
+            <View style={styles.conversationsModal}>
+              <Text style={styles.modalTitle}>📚 Mis Conversaciones</Text>
+              
+              <TouchableOpacity
+                style={styles.newConversationBtn}
+                onPress={() => {
+                  setShowConversationsModal(false);
+                  createNewConversation();
+                }}
+              >
+                <Ionicons name="add-circle" size={22} color={COLORS.gold} />
+                <Text style={styles.newConversationText}>Nueva conversación</Text>
+              </TouchableOpacity>
+
+              <ScrollView style={styles.conversationsList}>
+                {conversations.length === 0 ? (
+                  <Text style={styles.noConversations}>No hay conversaciones guardadas</Text>
+                ) : (
+                  conversations.map((conv, idx) => (
+                    <View key={idx} style={[
+                      styles.conversationItem,
+                      currentConversationId === conv.conversation_id && styles.conversationItemActive
+                    ]}>
+                      <TouchableOpacity
+                        style={styles.conversationInfo}
+                        onPress={() => loadConversation(conv.conversation_id)}
+                      >
+                        <Text style={styles.conversationTitle} numberOfLines={1}>
+                          {conv.title || 'Sin título'}
+                        </Text>
+                        <Text style={styles.conversationMeta}>
+                          {conv.message_count || 0} msgs · {conv.created_at?.slice(0, 10) || ''}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => deleteConversation(conv.conversation_id)}>
+                        <Ionicons name="trash-outline" size={18} color={COLORS.error} />
+                      </TouchableOpacity>
+                    </View>
+                  ))
+                )}
+              </ScrollView>
+
+              <TouchableOpacity
+                style={styles.closeButton}
+                onPress={() => setShowConversationsModal(false)}
               >
                 <Text style={styles.closeButtonText}>Cerrar</Text>
               </TouchableOpacity>
@@ -2931,5 +3007,67 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
     marginLeft: 8,
+  },
+  // Conversations Modal Styles
+  conversationsModal: {
+    backgroundColor: COLORS.surface,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 24,
+    maxHeight: '80%',
+  },
+  newConversationBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 14,
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 12,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.gold,
+    borderStyle: 'dashed',
+  },
+  newConversationText: {
+    fontSize: 15,
+    color: COLORS.gold,
+    marginLeft: 10,
+    fontWeight: '600',
+  },
+  conversationsList: {
+    maxHeight: 350,
+  },
+  noConversations: {
+    fontSize: 14,
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    padding: 24,
+  },
+  conversationItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 14,
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 12,
+    marginBottom: 10,
+  },
+  conversationItemActive: {
+    borderWidth: 2,
+    borderColor: COLORS.gold,
+    backgroundColor: 'rgba(212, 175, 55, 0.1)',
+  },
+  conversationInfo: {
+    flex: 1,
+    marginRight: 12,
+  },
+  conversationTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: COLORS.text,
+  },
+  conversationMeta: {
+    fontSize: 12,
+    color: COLORS.textSecondary,
+    marginTop: 3,
   },
 });
