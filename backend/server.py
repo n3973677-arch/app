@@ -761,6 +761,10 @@ class InternetSearchRequest(BaseModel):
     user_id: str
     query: str
 
+class MusicAnalysisRequest(BaseModel):
+    user_id: str
+    audio_base64: str
+
 class CreateConversationRequest(BaseModel):
     user_id: str
     title: Optional[str] = None
@@ -1027,18 +1031,12 @@ async def search_brave(query: str, api_key: str) -> Dict:
                         })
                         sources.append(result.get("url", ""))
                 
-                # Formatear resultados para el contexto
-                context = "RESULTADOS DE BÚSQUEDA EN INTERNET:\n\n"
-                for i, r in enumerate(results, 1):
-                    context += f"{i}. {r['title']}\n   {r['description']}\n   URL: {r['url']}\n\n"
-                
                 return {
                     "success": True, 
                     "results": results, 
-                    "sources": sources,
-                    "context": context
+                    "sources": sources
                 }
-            elif response.status_code == 401:
+            elif response.status_code == 401 or response.status_code == 422:
                 return {"success": False, "error": "API Key inválida"}
             elif response.status_code == 429:
                 return {"success": False, "error": "Límite de búsquedas alcanzado"}
@@ -1046,6 +1044,44 @@ async def search_brave(query: str, api_key: str) -> Dict:
     except Exception as e:
         print(f"Brave Search error: {e}")
         return {"success": False, "error": str(e)}
+
+async def search_duckduckgo(query: str) -> Dict:
+    """Buscar en Internet usando DuckDuckGo - GRATIS sin API key"""
+    try:
+        from duckduckgo_search import DDGS
+        
+        results = []
+        sources = []
+        
+        with DDGS() as ddgs:
+            search_results = list(ddgs.text(query, region='es-es', max_results=5))
+            
+            for r in search_results:
+                results.append({
+                    "title": r.get("title", ""),
+                    "description": r.get("body", ""),
+                    "url": r.get("href", "")
+                })
+                sources.append(r.get("href", ""))
+        
+        return {
+            "success": True,
+            "results": results,
+            "sources": sources
+        }
+    except Exception as e:
+        print(f"DuckDuckGo Search error: {e}")
+        return {"success": False, "error": str(e)}
+
+async def search_internet(query: str, brave_api_key: str = None) -> Dict:
+    """Buscar en Internet - usa Brave si hay API key, sino DuckDuckGo gratis"""
+    if brave_api_key:
+        result = await search_brave(query, brave_api_key)
+        if result["success"]:
+            return result
+    
+    # Fallback a DuckDuckGo (gratis)
+    return await search_duckduckgo(query)
 
 async def get_user_settings(user_id: str) -> Dict:
     try:
@@ -1218,6 +1254,55 @@ async def analyze_image_with_llama(image_base64: str, prompt: str) -> str:
     return "Imagen recibida y procesada. Por favor describe qué deseas saber sobre ella."
 
 # ============================================================================
+# RECONOCIMIENTO DE MÚSICA
+# ============================================================================
+
+async def recognize_music(audio_base64: str) -> Dict:
+    """Reconocer música usando Shazam"""
+    try:
+        from shazamio import Shazam
+        import tempfile
+        
+        # Decodificar audio
+        audio_data = base64.b64decode(audio_base64)
+        
+        # Guardar temporalmente
+        with tempfile.NamedTemporaryFile(suffix='.mp3', delete=False) as f:
+            f.write(audio_data)
+            audio_path = f.name
+        
+        # Reconocer con Shazam
+        shazam = Shazam()
+        result = await shazam.recognize(audio_path)
+        
+        # Limpiar archivo temporal
+        import os
+        os.unlink(audio_path)
+        
+        if result and "track" in result:
+            track = result["track"]
+            return {
+                "success": True,
+                "song": {
+                    "title": track.get("title", "Desconocido"),
+                    "artist": track.get("subtitle", "Artista desconocido"),
+                    "album": track.get("sections", [{}])[0].get("metadata", [{}])[0].get("text", ""),
+                    "genre": track.get("genres", {}).get("primary", ""),
+                    "year": track.get("sections", [{}])[0].get("metadata", [{}])[1].get("text", "") if len(track.get("sections", [{}])[0].get("metadata", [])) > 1 else "",
+                    "cover_url": track.get("images", {}).get("coverart", ""),
+                    "shazam_url": track.get("url", ""),
+                    "apple_music_url": track.get("hub", {}).get("actions", [{}])[0].get("uri", "") if track.get("hub", {}).get("actions") else "",
+                    "spotify_url": track.get("hub", {}).get("providers", [{}])[0].get("actions", [{}])[0].get("uri", "") if track.get("hub", {}).get("providers") else ""
+                }
+            }
+        
+        return {"success": False, "error": "No se pudo reconocer la canción"}
+        
+    except Exception as e:
+        print(f"Music recognition error: {e}")
+        return {"success": False, "error": str(e)}
+
+# ============================================================================
 # GENERACIÓN DE RESPUESTAS
 # ============================================================================
 
@@ -1296,19 +1381,16 @@ ESTADO DEL SISTEMA TRIÁDICO:
         sources = []
         internet_context = ""
         if use_internet:
-            if brave_api_key:
-                search_results = await search_brave(text, brave_api_key)
-                if search_results["success"] and search_results["results"]:
-                    internet_context = "\n\n🌐 INFORMACIÓN DE INTERNET (úsala en tu respuesta):\n"
-                    for i, r in enumerate(search_results["results"], 1):
-                        internet_context += f"{i}. {r['title']}: {r['description'][:200]}\n"
-                    sources = search_results["sources"]
-                    system_prompt += internet_context
-                elif not search_results["success"]:
-                    print(f"Brave Search error: {search_results.get('error')}")
-            else:
-                # Sin API key, mencionar que necesita configurarla
-                system_prompt += "\n\n[El usuario activó búsqueda en internet pero no tiene API Key configurada. Sugiérele que vaya a Configuración y añada su Brave API Key]"
+            # Usar búsqueda unificada (Brave con API key o DuckDuckGo gratis)
+            search_results = await search_internet(text, brave_api_key)
+            if search_results["success"] and search_results["results"]:
+                internet_context = "\n\n🌐 INFORMACIÓN DE INTERNET (úsala en tu respuesta):\n"
+                for i, r in enumerate(search_results["results"], 1):
+                    internet_context += f"{i}. {r['title']}: {r['description'][:200]}\n"
+                sources = search_results["sources"]
+                system_prompt += internet_context
+            elif not search_results["success"]:
+                print(f"Internet Search error: {search_results.get('error')}")
         
         # Si hay imagen, usar Puter.js
         if image_base64:
@@ -1956,6 +2038,49 @@ Responde basándote en el documento."""
         response = await chat.send_message(UserMessage(text=request.question))
         
         return {"success": True, "response": response, "timestamp": datetime.now().isoformat()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/recognize-music")
+async def recognize_music_endpoint(request: MusicAnalysisRequest):
+    """Reconocer música de un archivo de audio"""
+    try:
+        result = await recognize_music(request.audio_base64)
+        
+        if result["success"]:
+            song = result["song"]
+            
+            # Generar respuesta con Grok sobre la canción
+            chat = LlmChat(
+                api_key=EMERGENT_LLM_KEY,
+                session_id=f"music_{request.user_id}",
+                system_message="""Eres Grok. Te acaban de decir qué canción está sonando.
+                Da información interesante sobre la canción, el artista, curiosidades, etc.
+                Sé entusiasta si la canción es buena."""
+            ).with_model("openai", "gpt-4o-mini")
+            
+            music_info = f"La canción es '{song['title']}' de {song['artist']}"
+            if song.get('album'):
+                music_info += f", del álbum '{song['album']}'"
+            if song.get('year'):
+                music_info += f" ({song['year']})"
+            if song.get('genre'):
+                music_info += f". Género: {song['genre']}"
+            
+            grok_response = await chat.send_message(UserMessage(text=f"El usuario está escuchando: {music_info}. Cuéntale algo interesante sobre esta canción o artista."))
+            
+            return {
+                "success": True,
+                "song": song,
+                "grok_comment": grok_response,
+                "timestamp": datetime.now().isoformat()
+            }
+        else:
+            return {
+                "success": False,
+                "error": result.get("error", "No se pudo reconocer la canción"),
+                "message": "Intenta con un fragmento más largo o con mejor calidad de audio"
+            }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
