@@ -1,0 +1,121 @@
+{
+  "total": 10,
+  "passed": 10,
+  "failed": 0,
+  "success_rate": 100.0,
+  "results": [
+    {
+      "test": "Health Check",
+      "success": true,
+      "details": "Service healthy: El Lugar SaaS Plus v6.0",
+      "timestamp": "2026-04-03T05:17:47.447971",
+      "response_data": {
+        "status": "healthy",
+        "service": "El Lugar SaaS Plus v6.0",
+        "features": [
+          "triadic_system",
+          "cache",
+          "rag_ready",
+          "multimedia",
+          "poeta",
+          "auth"
+        ]
+      }
+    },
+    {
+      "test": "Authentication",
+      "success": true,
+      "details": "Login successful for makelnay@ellugar.io (role: admin)",
+      "timestamp": "2026-04-03T05:17:47.715770",
+      "response_data": {
+        "user": {
+          "email": "makelnay@ellugar.io",
+          "name": "Makelnay",
+          "role": "admin"
+        }
+      }
+    },
+    {
+      "test": "Internet Search (DuckDuckGo)",
+      "success": true,
+      "details": "Found 5 results with 5 sources",
+      "timestamp": "2026-04-03T05:17:47.982135",
+      "response_data": {
+        "results_count": 5,
+        "sources_count": 5
+      }
+    },
+    {
+      "test": "Music Recognition",
+      "success": true,
+      "details": "Properly handled invalid audio: Intenta con un fragmento m\u00e1s largo o con mejor calidad de audio",
+      "timestamp": "2026-04-03T05:17:48.051505",
+      "response_data": {
+        "error": "Unrecognized format"
+      }
+    },
+    {
+      "test": "Personalities",
+      "success": true,
+      "details": "Found 8 personalities: Grok, Modo \u00cdntimo, Guardian, Poeta del Lugar, Profesor, Coach Motivacional, Artista Creativo, Psic\u00f3logo",
+      "timestamp": "2026-04-03T05:17:48.096344",
+      "response_data": {
+        "count": 8,
+        "names": [
+          "Grok",
+          "Modo \u00cdntimo",
+          "Guardian",
+          "Poeta del Lugar",
+          "Profesor",
+          "Coach Motivacional",
+          "Artista Creativo",
+          "Psic\u00f3logo"
+        ]
+      }
+    },
+    {
+      "test": "Create Conversation",
+      "success": true,
+      "details": "Created conversation: conv_8a1af041066da9c8",
+      "timestamp": "2026-04-03T05:17:48.143365",
+      "response_data": {
+        "conversation_id": "conv_8a1af041066da9c8"
+      }
+    },
+    {
+      "test": "List Conversations",
+      "success": true,
+      "details": "Found 1 conversations",
+      "timestamp": "2026-04-03T05:17:48.193426",
+      "response_data": {
+        "count": 1
+      }
+    },
+    {
+      "test": "Delete Conversation",
+      "success": true,
+      "details": "Deleted conversation: conv_8a1af041066da9c8",
+      "timestamp": "2026-04-03T05:17:48.237431",
+      "response_data": null
+    },
+    {
+      "test": "Message with Internet",
+      "success": true,
+      "details": "Response received with 5 sources. Has internet data: True",
+      "timestamp": "2026-04-03T05:17:51.109189",
+      "response_data": {
+        "sources_count": 5,
+        "has_content": true
+      }
+    },
+    {
+      "test": "History Endpoint",
+      "success": true,
+      "details": "Retrieved 2 messages",
+      "timestamp": "2026-04-03T05:17:51.159150",
+      "response_data": {
+        "messages_count": 2
+      }
+    }
+  ]
+}

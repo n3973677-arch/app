@@ -13,7 +13,7 @@
       "infoPlist": {
         "NSCameraUsageDescription": "Toma fotos en el chat",
         "NSPhotoLibraryUsageDescription": "Comparte imágenes del chat",
-        "NSMicrophoneUsageDescription": "Graba videos con audio"
+        "NSMicrophoneUsageDescription": "Reconoce canciones y graba audio"
       }
     },
     "android": {
@@ -24,6 +24,7 @@
       "edgeToEdgeEnabled": true,
       "permissions": [
         "CAMERA",
+        "RECORD_AUDIO",
         "READ_MEDIA_IMAGES",
         "READ_MEDIA_VIDEO",
         "READ_EXTERNAL_STORAGE",
@@ -46,7 +47,8 @@
           "backgroundColor": "#000"
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true

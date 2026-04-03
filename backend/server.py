@@ -760,6 +760,7 @@ class DocumentAnalysisRequest(BaseModel):
 class InternetSearchRequest(BaseModel):
     user_id: str
     query: str
+    brave_api_key: Optional[str] = None
 
 class MusicAnalysisRequest(BaseModel):
     user_id: str
@@ -2006,14 +2007,16 @@ async def save_settings(settings: UserSettingsRequest):
 
 @app.post("/api/search")
 async def internet_search(request: InternetSearchRequest):
-    if not request.brave_api_key:
-        settings = await get_user_settings(request.user_id)
-        api_key = settings.get("brave_api_key")
-        if not api_key:
-            raise HTTPException(status_code=400, detail="API Key de Brave no configurada")
+    """Buscar en Internet - usa Brave si hay API key, sino DuckDuckGo gratis"""
+    brave_key = None
+    if request.brave_api_key:
+        brave_key = request.brave_api_key
     else:
-        api_key = request.brave_api_key
-    return await search_brave(request.query, api_key)
+        settings = await get_user_settings(request.user_id)
+        brave_key = settings.get("brave_api_key")
+    
+    # Usar búsqueda unificada (Brave con key o DuckDuckGo gratis)
+    return await search_internet(request.query, brave_key)
 
 @app.post("/api/analyze-document")
 async def analyze_document(request: DocumentAnalysisRequest):

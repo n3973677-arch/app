@@ -21,10 +21,12 @@ import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Speech from 'expo-speech';
 import { Video } from 'expo-av';
+import { useAudioRecorder, RecordingPresets, AudioModule } from 'expo-audio';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
 import { useRouter, router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
+import * as FileSystem from 'expo-file-system';
 import {
   isEncryptionSetup,
   getEncryptionKey,
@@ -130,6 +132,13 @@ export default function ChatScreen() {
   const [newInvitationUses, setNewInvitationUses] = useState('5');
   const [invitationNotes, setInvitationNotes] = useState('');
   const [lastCreatedInvitation, setLastCreatedInvitation] = useState<any>(null);
+
+  // Music Recognition State
+  const [isRecordingMusic, setIsRecordingMusic] = useState(false);
+  const [recognizedSong, setRecognizedSong] = useState<any>(null);
+  const [showMusicModal, setShowMusicModal] = useState(false);
+  const [musicLoading, setMusicLoading] = useState(false);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   // Premium Features State
   const [personalities, setPersonalities] = useState<Personality[]>([]);
@@ -418,6 +427,79 @@ export default function ChatScreen() {
   const openConversationsModal = () => {
     loadConversations();
     setShowConversationsModal(true);
+  };
+
+  // Music Recognition Functions
+  const startMusicRecording = async () => {
+    try {
+      const permStatus = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permStatus.granted) {
+        Alert.alert('Permiso denegado', 'Necesitamos acceso al micrófono para reconocer música');
+        return;
+      }
+
+      audioRecorder.record();
+      setIsRecordingMusic(true);
+      setShowMusicModal(true);
+      
+      // Auto-stop después de 10 segundos
+      setTimeout(async () => {
+        if (audioRecorder.isRecording) {
+          await stopMusicRecording();
+        }
+      }, 10000);
+      
+    } catch (error) {
+      console.error('Error starting recording:', error);
+      Alert.alert('Error', 'No se pudo iniciar la grabación');
+    }
+  };
+
+  const stopMusicRecording = async () => {
+    try {
+      setIsRecordingMusic(false);
+      setMusicLoading(true);
+      
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
+      
+      if (uri) {
+        // Leer el archivo como base64
+        const base64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        
+        // Enviar al backend para reconocer
+        const response = await fetch(`${BACKEND_URL}/api/recognize-music`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: userId,
+            audio_base64: base64,
+          }),
+        });
+        
+        const data = await response.json();
+        
+        if (data.success) {
+          setRecognizedSong(data);
+        } else {
+          Alert.alert('No encontrada', data.message || 'No se pudo reconocer la canción. Intenta con un fragmento más claro.');
+        }
+      }
+    } catch (error) {
+      console.error('Error processing recording:', error);
+      Alert.alert('Error', 'No se pudo procesar el audio');
+    } finally {
+      setMusicLoading(false);
+    }
+  };
+
+  const closeMusicModal = () => {
+    setShowMusicModal(false);
+    setRecognizedSong(null);
+    setIsRecordingMusic(false);
+    setMusicLoading(false);
   };
 
   const checkEncryptionSetup = async () => {
@@ -1194,16 +1276,26 @@ export default function ChatScreen() {
         <View style={styles.inputContainer}>
           <View style={styles.mediaButtonsRow}>
             <TouchableOpacity style={styles.mediaButton} onPress={takePhoto}>
-              <Ionicons name="camera" size={22} color="#4dabf7" />
+              <Ionicons name="camera" size={22} color={COLORS.gold} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.mediaButton} onPress={pickImage}>
-              <Ionicons name="image" size={22} color="#4dabf7" />
+              <Ionicons name="image" size={22} color={COLORS.gold} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.mediaButton} onPress={pickVideo}>
-              <Ionicons name="videocam" size={22} color="#4dabf7" />
+              <Ionicons name="videocam" size={22} color={COLORS.gold} />
             </TouchableOpacity>
             <TouchableOpacity style={styles.mediaButton} onPress={pickDocument}>
-              <Ionicons name="document-text" size={22} color="#fab005" />
+              <Ionicons name="document-text" size={22} color={COLORS.pink} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.mediaButton, isRecordingMusic && styles.mediaButtonRecording]}
+              onPress={isRecordingMusic ? stopMusicRecording : startMusicRecording}
+            >
+              <Ionicons
+                name={isRecordingMusic ? 'stop-circle' : 'musical-notes'}
+                size={22}
+                color={isRecordingMusic ? COLORS.error : COLORS.success}
+              />
             </TouchableOpacity>
           </View>
           
@@ -1356,7 +1448,10 @@ export default function ChatScreen() {
               <View style={styles.settingItem}>
                 <View style={styles.settingInfo}>
                   <Ionicons name="globe" size={24} color="#51cf66" />
-                  <Text style={styles.settingLabel}>Búsqueda en Internet</Text>
+                  <View style={styles.settingLabelContainer}>
+                    <Text style={styles.settingLabel}>Búsqueda en Internet</Text>
+                    <Text style={styles.settingHint}>Usa DuckDuckGo gratis</Text>
+                  </View>
                 </View>
                 <Switch
                   value={useInternet}
@@ -1364,23 +1459,6 @@ export default function ChatScreen() {
                   trackColor={{ false: '#767577', true: '#51cf66' }}
                 />
               </View>
-
-              {useInternet && (
-                <View style={styles.apiKeyContainer}>
-                  <Text style={styles.apiKeyLabel}>🔑 Brave API Key:</Text>
-                  <TextInput
-                    style={styles.apiKeyInput}
-                    value={braveApiKey}
-                    onChangeText={setBraveApiKey}
-                    placeholder="Ingresa tu API Key de Brave"
-                    placeholderTextColor="#999"
-                    secureTextEntry
-                  />
-                  <Text style={styles.apiKeyHint}>
-                    Obtén tu key en: brave.com/search/api
-                  </Text>
-                </View>
-              )}
 
               <View style={styles.dividerSettings} />
 
@@ -1712,6 +1790,96 @@ export default function ChatScreen() {
             </View>
           </TouchableOpacity>
         </Modal>
+
+        {/* Music Recognition Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showMusicModal}
+          onRequestClose={closeMusicModal}
+        >
+          <View style={styles.musicModalOverlay}>
+            <View style={styles.musicModal}>
+              <View style={styles.musicModalHeader}>
+                <Text style={styles.musicModalTitle}>🎵 Reconocimiento Musical</Text>
+                <TouchableOpacity onPress={closeMusicModal}>
+                  <Ionicons name="close" size={24} color={COLORS.text} />
+                </TouchableOpacity>
+              </View>
+
+              <View style={styles.musicModalBody}>
+                {isRecordingMusic && (
+                  <View style={styles.recordingState}>
+                    <View style={styles.recordingPulse}>
+                      <Ionicons name="mic" size={48} color={COLORS.error} />
+                    </View>
+                    <Text style={styles.recordingText}>🎧 Escuchando...</Text>
+                    <Text style={styles.recordingHint}>Acerca el teléfono a la fuente de audio</Text>
+                    <TouchableOpacity style={styles.stopRecordButton} onPress={stopMusicRecording}>
+                      <Ionicons name="stop-circle" size={28} color="#fff" />
+                      <Text style={styles.stopRecordText}>Detener</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+
+                {musicLoading && (
+                  <View style={styles.musicLoadingState}>
+                    <ActivityIndicator size="large" color={COLORS.gold} />
+                    <Text style={styles.musicLoadingText}>🔍 Identificando canción...</Text>
+                  </View>
+                )}
+
+                {recognizedSong && recognizedSong.song && (
+                  <ScrollView style={styles.songResult}>
+                    {recognizedSong.song.cover_url ? (
+                      <Image
+                        source={{ uri: recognizedSong.song.cover_url }}
+                        style={styles.songCover}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <View style={styles.songCoverPlaceholder}>
+                        <Ionicons name="musical-notes" size={64} color={COLORS.gold} />
+                      </View>
+                    )}
+
+                    <Text style={styles.songTitle}>{recognizedSong.song.title}</Text>
+                    <Text style={styles.songArtist}>{recognizedSong.song.artist}</Text>
+
+                    {recognizedSong.song.album ? (
+                      <Text style={styles.songAlbum}>💿 {recognizedSong.song.album}</Text>
+                    ) : null}
+
+                    {recognizedSong.song.genre ? (
+                      <View style={styles.genreBadge}>
+                        <Text style={styles.genreText}>🎶 {recognizedSong.song.genre}</Text>
+                      </View>
+                    ) : null}
+
+                    {recognizedSong.grok_comment ? (
+                      <View style={styles.grokCommentBox}>
+                        <Text style={styles.grokCommentLabel}>🌸 Grok dice:</Text>
+                        <Text style={styles.grokCommentText}>{recognizedSong.grok_comment}</Text>
+                      </View>
+                    ) : null}
+                  </ScrollView>
+                )}
+
+                {!isRecordingMusic && !musicLoading && !recognizedSong && (
+                  <View style={styles.musicIdleState}>
+                    <Ionicons name="musical-notes" size={64} color={COLORS.gold} />
+                    <Text style={styles.musicIdleText}>Toca el botón para empezar a escuchar</Text>
+                    <TouchableOpacity style={styles.startRecordButton} onPress={() => { closeMusicModal(); startMusicRecording(); }}>
+                      <Ionicons name="mic" size={28} color="#fff" />
+                      <Text style={styles.startRecordText}>Escuchar música</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            </View>
+          </View>
+        </Modal>
+
       </KeyboardAvoidingView>
     </SafeAreaView>
     </LinearGradient>
@@ -1966,22 +2134,22 @@ const styles = StyleSheet.create({
   },
   videoPreviewText: {
     fontSize: 12,
-    color: '#666',
+    color: COLORS.textSecondary,
     padding: 8,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 8,
   },
   removeMediaButton: {
     position: 'absolute',
     top: -8,
     right: -8,
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.background,
     borderRadius: 12,
   },
   inputContainer: {
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderTopWidth: 1,
-    borderTopColor: '#e9ecef',
+    borderTopColor: COLORS.border,
     padding: 12,
   },
   mediaButtonsRow: {
@@ -1992,8 +2160,13 @@ const styles = StyleSheet.create({
   mediaButton: {
     padding: 8,
     marginRight: 12,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 8,
+  },
+  mediaButtonRecording: {
+    backgroundColor: 'rgba(248, 113, 113, 0.3)',
+    borderWidth: 1,
+    borderColor: COLORS.error,
   },
   inputRow: {
     flexDirection: 'row',
@@ -2003,17 +2176,18 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     maxHeight: 100,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 22,
     paddingHorizontal: 16,
     paddingVertical: 10,
     fontSize: 16,
     marginRight: 8,
+    color: COLORS.text,
   },
   sendButton: {
     width: 44,
     height: 44,
-    backgroundColor: '#4dabf7',
+    backgroundColor: COLORS.gold,
     borderRadius: 22,
     justifyContent: 'center',
     alignItems: 'center',
@@ -2023,11 +2197,11 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
     justifyContent: 'flex-end',
   },
   sidebar: {
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
@@ -2037,79 +2211,79 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: 'bold',
     marginBottom: 16,
-    color: '#333',
+    color: COLORS.text,
   },
   sectionTitle: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: '#666',
+    color: COLORS.textSecondary,
     marginBottom: 12,
     marginTop: 8,
   },
   divider: {
     height: 1,
-    backgroundColor: '#e9ecef',
+    backgroundColor: COLORS.border,
     marginVertical: 12,
   },
   sidebarButton: {
     flexDirection: 'row',
     alignItems: 'center',
     padding: 14,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 12,
     marginBottom: 10,
   },
   sidebarButtonText: {
     fontSize: 15,
     marginLeft: 12,
-    color: '#333',
+    color: COLORS.text,
     fontWeight: '600',
   },
   backupButton: {
-    backgroundColor: '#d3f9d8',
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
   },
   backupButtonText: {
-    color: '#2b8a3e',
+    color: COLORS.success,
   },
   exportButton: {
-    backgroundColor: '#d0ebff',
+    backgroundColor: 'rgba(77, 171, 247, 0.15)',
   },
   exportButtonText: {
-    color: '#1864ab',
+    color: '#4dabf7',
   },
   panicButton: {
-    backgroundColor: '#ffe5e5',
+    backgroundColor: 'rgba(248, 113, 113, 0.15)',
   },
   panicButtonText: {
-    color: '#ff6b6b',
+    color: COLORS.error,
   },
   closeButton: {
     marginTop: 12,
     padding: 14,
-    backgroundColor: '#4dabf7',
+    backgroundColor: COLORS.gold,
     borderRadius: 12,
     alignItems: 'center',
   },
   closeButtonText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#fff',
+    color: COLORS.background,
   },
   encryptedBox: {
-    backgroundColor: '#d3f9d8',
+    backgroundColor: 'rgba(74, 222, 128, 0.15)',
     borderWidth: 2,
     borderColor: '#51cf66',
   },
   unencryptedBox: {
-    backgroundColor: '#ffe5e5',
+    backgroundColor: 'rgba(248, 113, 113, 0.15)',
     borderWidth: 2,
-    borderColor: '#ff6b6b',
+    borderColor: COLORS.error,
   },
   setupEncryptionButton: {
-    backgroundColor: '#e7f5ff',
+    backgroundColor: 'rgba(77, 171, 247, 0.15)',
   },
   intimoActiveBox: {
-    backgroundColor: '#ffe0f0',
+    backgroundColor: 'rgba(230, 73, 128, 0.2)',
     borderWidth: 2,
     borderColor: '#e64980',
   },
@@ -2119,7 +2293,7 @@ const styles = StyleSheet.create({
   },
   // Personality Modal Styles
   personalityModal: {
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
@@ -2129,7 +2303,7 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: 'bold',
     marginBottom: 16,
-    color: '#333',
+    color: COLORS.text,
   },
   personalityList: {
     maxHeight: 400,
@@ -2138,14 +2312,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     padding: 14,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 12,
     marginBottom: 10,
   },
   personalityItemActive: {
-    backgroundColor: '#e7f5ff',
+    backgroundColor: 'rgba(212, 175, 55, 0.2)',
     borderWidth: 2,
-    borderColor: '#4dabf7',
+    borderColor: COLORS.gold,
   },
   personalityItemEmoji: {
     fontSize: 32,
@@ -2157,16 +2331,16 @@ const styles = StyleSheet.create({
   personalityItemName: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#333',
+    color: COLORS.text,
   },
   personalityItemDesc: {
     fontSize: 12,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginTop: 2,
   },
   // Memories Modal Styles
   memoriesModal: {
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
@@ -2174,7 +2348,7 @@ const styles = StyleSheet.create({
   },
   memoriesSubtitle: {
     fontSize: 14,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginBottom: 16,
   },
   memoriesList: {
@@ -2182,12 +2356,12 @@ const styles = StyleSheet.create({
   },
   noMemories: {
     fontSize: 14,
-    color: '#999',
+    color: COLORS.textMuted,
     textAlign: 'center',
     padding: 24,
   },
   memoryItem: {
-    backgroundColor: '#f3f0ff',
+    backgroundColor: 'rgba(151, 117, 250, 0.15)',
     padding: 12,
     borderRadius: 10,
     marginBottom: 8,
@@ -2201,7 +2375,7 @@ const styles = StyleSheet.create({
   },
   memoryFact: {
     fontSize: 14,
-    color: '#333',
+    color: COLORS.text,
   },
   memoriesActions: {
     marginTop: 12,
@@ -2211,18 +2385,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 12,
-    backgroundColor: '#ffe5e5',
+    backgroundColor: 'rgba(248, 113, 113, 0.15)',
     borderRadius: 10,
   },
   clearMemoriesText: {
     fontSize: 14,
-    color: '#ff6b6b',
+    color: COLORS.error,
     marginLeft: 8,
     fontWeight: '600',
   },
   // Settings Modal Styles
   settingsModal: {
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
@@ -2234,53 +2408,55 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#e9ecef',
+    borderBottomColor: COLORS.border,
   },
   settingInfo: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
   },
   settingLabel: {
     fontSize: 15,
-    color: '#333',
+    color: COLORS.text,
     marginLeft: 12,
   },
   apiKeyContainer: {
     marginTop: 16,
     padding: 14,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 12,
   },
   apiKeyLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: COLORS.text,
     marginBottom: 8,
   },
   apiKeyInput: {
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.background,
     borderWidth: 1,
-    borderColor: '#e9ecef',
+    borderColor: COLORS.border,
     borderRadius: 8,
     padding: 12,
     fontSize: 14,
+    color: COLORS.text,
   },
   apiKeyHint: {
     fontSize: 11,
-    color: '#999',
+    color: COLORS.textMuted,
     marginTop: 6,
   },
   saveButton: {
     marginTop: 16,
     padding: 14,
-    backgroundColor: '#51cf66',
+    backgroundColor: COLORS.success,
     borderRadius: 12,
     alignItems: 'center',
   },
   saveButtonText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#fff',
+    color: COLORS.background,
   },
   // New Triadic System Styles
   messageHeaderRight: {
@@ -2324,7 +2500,7 @@ const styles = StyleSheet.create({
   poetaContainer: {
     marginTop: 12,
     padding: 12,
-    backgroundColor: '#f3f0ff',
+    backgroundColor: 'rgba(151, 117, 250, 0.15)',
     borderRadius: 10,
     borderLeftWidth: 3,
     borderLeftColor: '#9775fa',
@@ -2337,33 +2513,33 @@ const styles = StyleSheet.create({
   },
   poetaVerso: {
     fontSize: 14,
-    color: '#5f3dc4',
+    color: '#c4b5fd',
     fontStyle: 'italic',
     lineHeight: 22,
   },
   tercerCodigoIndicator: {
     marginTop: 8,
     padding: 8,
-    backgroundColor: '#fff9db',
+    backgroundColor: 'rgba(212, 175, 55, 0.15)',
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#ffd43b',
+    borderColor: COLORS.gold,
     alignItems: 'center',
   },
   tercerCodigoText: {
     fontSize: 12,
     fontWeight: 'bold',
-    color: '#f59f00',
+    color: COLORS.gold,
   },
   pdfButton: {
-    backgroundColor: '#ffe0f0',
+    backgroundColor: 'rgba(255, 107, 157, 0.15)',
   },
   pdfButtonText: {
-    color: '#e64980',
+    color: COLORS.pink,
   },
   dividerSettings: {
     height: 1,
-    backgroundColor: '#e9ecef',
+    backgroundColor: COLORS.border,
     marginVertical: 16,
   },
   settingLabelContainer: {
@@ -2378,16 +2554,16 @@ const styles = StyleSheet.create({
   warningBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#fff5f5',
+    backgroundColor: 'rgba(248, 113, 113, 0.1)',
     padding: 12,
     borderRadius: 10,
     marginTop: 12,
     borderWidth: 1,
-    borderColor: '#ffe0e0',
+    borderColor: 'rgba(248, 113, 113, 0.3)',
   },
   warningText: {
     fontSize: 12,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginLeft: 8,
     flex: 1,
   },
@@ -2570,6 +2746,189 @@ const styles = StyleSheet.create({
   logoutText: {
     fontSize: 16,
     color: COLORS.error,
+    marginLeft: 8,
+  },
+  // New Conversation Button
+  newConvButton: {
+    borderWidth: 1,
+    borderColor: COLORS.gold,
+    borderStyle: 'dashed',
+  },
+  // Music Modal Styles
+  musicModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  musicModal: {
+    backgroundColor: COLORS.surface,
+    borderRadius: 24,
+    width: '90%',
+    maxHeight: '80%',
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  musicModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 20,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  musicModalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: COLORS.text,
+  },
+  musicModalBody: {
+    padding: 24,
+    alignItems: 'center',
+  },
+  recordingState: {
+    alignItems: 'center',
+    paddingVertical: 32,
+  },
+  recordingPulse: {
+    width: 100,
+    height: 100,
+    borderRadius: 50,
+    backgroundColor: 'rgba(248, 113, 113, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 3,
+    borderColor: COLORS.error,
+    marginBottom: 20,
+  },
+  recordingText: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: COLORS.text,
+    marginBottom: 8,
+  },
+  recordingHint: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    marginBottom: 24,
+  },
+  stopRecordButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.error,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 25,
+  },
+  stopRecordText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+    marginLeft: 8,
+  },
+  musicLoadingState: {
+    alignItems: 'center',
+    paddingVertical: 40,
+  },
+  musicLoadingText: {
+    fontSize: 16,
+    color: COLORS.gold,
+    marginTop: 16,
+  },
+  songResult: {
+    width: '100%',
+    maxHeight: 400,
+  },
+  songCover: {
+    width: '100%',
+    height: 200,
+    borderRadius: 16,
+    marginBottom: 16,
+  },
+  songCoverPlaceholder: {
+    width: '100%',
+    height: 150,
+    borderRadius: 16,
+    backgroundColor: COLORS.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  songTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: COLORS.text,
+    textAlign: 'center',
+    marginBottom: 4,
+  },
+  songArtist: {
+    fontSize: 18,
+    color: COLORS.pink,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  songAlbum: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  genreBadge: {
+    alignSelf: 'center',
+    backgroundColor: 'rgba(212, 175, 55, 0.2)',
+    paddingHorizontal: 16,
+    paddingVertical: 6,
+    borderRadius: 16,
+    marginBottom: 16,
+  },
+  genreText: {
+    fontSize: 13,
+    color: COLORS.gold,
+    fontWeight: '600',
+  },
+  grokCommentBox: {
+    backgroundColor: COLORS.surfaceLight,
+    padding: 16,
+    borderRadius: 12,
+    marginTop: 8,
+    borderLeftWidth: 3,
+    borderLeftColor: COLORS.pink,
+  },
+  grokCommentLabel: {
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: COLORS.pink,
+    marginBottom: 8,
+  },
+  grokCommentText: {
+    fontSize: 14,
+    color: COLORS.text,
+    lineHeight: 20,
+  },
+  musicIdleState: {
+    alignItems: 'center',
+    paddingVertical: 32,
+  },
+  musicIdleText: {
+    fontSize: 16,
+    color: COLORS.textSecondary,
+    marginTop: 16,
+    marginBottom: 24,
+    textAlign: 'center',
+  },
+  startRecordButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.gold,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 25,
+  },
+  startRecordText: {
+    color: COLORS.background,
+    fontSize: 16,
+    fontWeight: 'bold',
     marginLeft: 8,
   },
 });
