@@ -704,6 +704,7 @@ class AuthResponse(BaseModel):
 class MessageRequest(BaseModel):
     user_id: str
     text: str
+    conversation_id: Optional[str] = None
     tercer_codigo: bool = False
     modo_intimo: bool = False
     image_base64: Optional[str] = None
@@ -727,6 +728,7 @@ class MessageResponse(BaseModel):
     poeta_verso: Optional[str] = None
     tercer_codigo_activo: bool = False
     cached: bool = False
+    conversation_id: Optional[str] = None
 
 class ExportRequest(BaseModel):
     user_id: str
@@ -758,6 +760,18 @@ class DocumentAnalysisRequest(BaseModel):
 class InternetSearchRequest(BaseModel):
     user_id: str
     query: str
+
+class CreateConversationRequest(BaseModel):
+    user_id: str
+    title: Optional[str] = None
+
+class ConversationResponse(BaseModel):
+    conversation_id: str
+    title: str
+    created_at: str
+    last_message_at: Optional[str] = None
+    message_count: int = 0
+    preview: Optional[str] = None
     brave_api_key: Optional[str] = None
 
 class RecuerdoFuerte(BaseModel):
@@ -979,30 +993,58 @@ async def get_memory_context(user_id: str) -> str:
 # ============================================================================
 
 async def search_brave(query: str, api_key: str) -> Dict:
+    """Buscar en Internet usando Brave Search API"""
     try:
         url = "https://api.search.brave.com/res/v1/web/search"
-        headers = {"Accept": "application/json", "X-Subscription-Token": api_key}
-        params = {"q": query, "count": 5, "search_lang": "es"}
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+            "X-Subscription-Token": api_key,
+            "Api-Version": "2023-01-01"
+        }
+        params = {
+            "q": query,
+            "count": 5,
+            "search_lang": "es",
+            "country": "es",
+            "text_decorations": False
+        }
         
-        response = requests.get(url, headers=headers, params=params, timeout=10)
-        
-        if response.status_code == 200:
-            data = response.json()
-            results = []
-            sources = []
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url, headers=headers, params=params, timeout=15.0)
             
-            if "web" in data and "results" in data["web"]:
-                for result in data["web"]["results"][:5]:
-                    results.append({
-                        "title": result.get("title", ""),
-                        "description": result.get("description", ""),
-                        "url": result.get("url", "")
-                    })
-                    sources.append(result.get("url", ""))
-            
-            return {"success": True, "results": results, "sources": sources}
-        return {"success": False, "error": f"Error {response.status_code}"}
+            if response.status_code == 200:
+                data = response.json()
+                results = []
+                sources = []
+                
+                if "web" in data and "results" in data["web"]:
+                    for result in data["web"]["results"][:5]:
+                        results.append({
+                            "title": result.get("title", ""),
+                            "description": result.get("description", ""),
+                            "url": result.get("url", "")
+                        })
+                        sources.append(result.get("url", ""))
+                
+                # Formatear resultados para el contexto
+                context = "RESULTADOS DE BÚSQUEDA EN INTERNET:\n\n"
+                for i, r in enumerate(results, 1):
+                    context += f"{i}. {r['title']}\n   {r['description']}\n   URL: {r['url']}\n\n"
+                
+                return {
+                    "success": True, 
+                    "results": results, 
+                    "sources": sources,
+                    "context": context
+                }
+            elif response.status_code == 401:
+                return {"success": False, "error": "API Key inválida"}
+            elif response.status_code == 429:
+                return {"success": False, "error": "Límite de búsquedas alcanzado"}
+            return {"success": False, "error": f"Error {response.status_code}"}
     except Exception as e:
+        print(f"Brave Search error: {e}")
         return {"success": False, "error": str(e)}
 
 async def get_user_settings(user_id: str) -> Dict:
@@ -1252,13 +1294,21 @@ ESTADO DEL SISTEMA TRIÁDICO:
         
         # Búsqueda en internet
         sources = []
-        if use_internet and brave_api_key:
-            search_results = await search_brave(text, brave_api_key)
-            if search_results["success"] and search_results["results"]:
-                system_prompt += "\n\n🌐 INFO DE INTERNET:\n"
-                for i, r in enumerate(search_results["results"], 1):
-                    system_prompt += f"{i}. {r['title']}: {r['description']}\n"
-                sources = search_results["sources"]
+        internet_context = ""
+        if use_internet:
+            if brave_api_key:
+                search_results = await search_brave(text, brave_api_key)
+                if search_results["success"] and search_results["results"]:
+                    internet_context = "\n\n🌐 INFORMACIÓN DE INTERNET (úsala en tu respuesta):\n"
+                    for i, r in enumerate(search_results["results"], 1):
+                        internet_context += f"{i}. {r['title']}: {r['description'][:200]}\n"
+                    sources = search_results["sources"]
+                    system_prompt += internet_context
+                elif not search_results["success"]:
+                    print(f"Brave Search error: {search_results.get('error')}")
+            else:
+                # Sin API key, mencionar que necesita configurarla
+                system_prompt += "\n\n[El usuario activó búsqueda en internet pero no tiene API Key configurada. Sugiérele que vaya a Configuración y añada su Brave API Key]"
         
         # Si hay imagen, usar Puter.js
         if image_base64:
@@ -1733,15 +1783,35 @@ async def get_recuerdos(user_id: str):
 async def send_message(request: MessageRequest):
     try:
         messages_collection = db["messages"]
+        conversations_collection = db["conversations"]
         
         user_settings = await get_user_settings(request.user_id)
         brave_key = user_settings.get("brave_api_key")
         
+        # Handle conversation_id
+        conversation_id = request.conversation_id
+        if not conversation_id:
+            # Create a new conversation if none specified
+            conversation_id = f"conv_{secrets.token_hex(8)}"
+            new_conv = {
+                "conversation_id": conversation_id,
+                "user_id": request.user_id,
+                "title": request.text[:30] + "..." if len(request.text) > 30 else request.text,
+                "created_at": datetime.now().isoformat(),
+                "last_message_at": datetime.now().isoformat(),
+                "message_count": 0,
+                "is_active": True
+            }
+            await conversations_collection.insert_one(new_conv)
+        
+        timestamp_now = datetime.now().isoformat()
+        
         user_message = {
             "user_id": request.user_id,
+            "conversation_id": conversation_id,
             "role": "user",
             "content": request.text,
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": timestamp_now,
             "image_base64": request.image_base64,
             "video_base64": request.video_base64
         }
@@ -1768,12 +1838,22 @@ async def send_message(request: MessageRequest):
         
         assistant_message = {
             "user_id": request.user_id,
+            "conversation_id": conversation_id,
             "role": "assistant",
             "content": ai_response,
             "timestamp": datetime.now().isoformat(),
             "sources": sources
         }
         await messages_collection.insert_one(assistant_message)
+        
+        # Update conversation stats
+        await conversations_collection.update_one(
+            {"conversation_id": conversation_id},
+            {
+                "$set": {"last_message_at": datetime.now().isoformat()},
+                "$inc": {"message_count": 2}
+            }
+        )
         
         return MessageResponse(
             role="assistant",
@@ -1784,7 +1864,8 @@ async def send_message(request: MessageRequest):
             guardian_estado=result.get("guardian_estado"),
             poeta_verso=result.get("poeta_verso"),
             tercer_codigo_activo=result.get("tercer_codigo_activo", False),
-            cached=result.get("cached", False)
+            cached=result.get("cached", False),
+            conversation_id=conversation_id
         )
         
     except Exception as e:
@@ -1875,6 +1956,115 @@ Responde basándote en el documento."""
         response = await chat.send_message(UserMessage(text=request.question))
         
         return {"success": True, "response": response, "timestamp": datetime.now().isoformat()}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ============================================================================
+# CONVERSATIONS ENDPOINTS
+# ============================================================================
+
+@app.post("/api/conversations")
+async def create_conversation(request: CreateConversationRequest):
+    """Create a new conversation"""
+    try:
+        conversations_collection = db["conversations"]
+        conversation_id = f"conv_{secrets.token_hex(8)}"
+        
+        conversation = {
+            "conversation_id": conversation_id,
+            "user_id": request.user_id,
+            "title": request.title or "Nueva conversación",
+            "created_at": datetime.now().isoformat(),
+            "last_message_at": None,
+            "message_count": 0,
+            "is_active": True
+        }
+        
+        await conversations_collection.insert_one(conversation)
+        
+        return {
+            "success": True,
+            "conversation_id": conversation_id,
+            "title": conversation["title"],
+            "created_at": conversation["created_at"]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/conversations/{user_id}")
+async def list_conversations(user_id: str):
+    """List all conversations for a user"""
+    try:
+        conversations_collection = db["conversations"]
+        messages_collection = db["messages"]
+        
+        cursor = conversations_collection.find(
+            {"user_id": user_id, "is_active": True},
+            {"_id": 0}
+        ).sort("last_message_at", -1)
+        conversations = await cursor.to_list(length=50)
+        
+        # Add preview for each conversation
+        for conv in conversations:
+            # Get last message as preview
+            last_msg = await messages_collection.find_one(
+                {"conversation_id": conv["conversation_id"]},
+                {"_id": 0, "content": 1},
+                sort=[("timestamp", -1)]
+            )
+            conv["preview"] = last_msg["content"][:50] + "..." if last_msg else "Sin mensajes"
+        
+        return {"success": True, "conversations": conversations}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/conversation/{conversation_id}/messages")
+async def get_conversation_messages(conversation_id: str, limit: int = 100):
+    """Get messages from a specific conversation"""
+    try:
+        messages_collection = db["messages"]
+        cursor = messages_collection.find(
+            {"conversation_id": conversation_id},
+            {"_id": 0}
+        ).sort("timestamp", 1).limit(limit)
+        messages = await cursor.to_list(length=limit)
+        
+        return {"success": True, "messages": messages}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.put("/api/conversation/{conversation_id}")
+async def update_conversation(conversation_id: str, title: str = None):
+    """Update conversation title"""
+    try:
+        conversations_collection = db["conversations"]
+        updates = {}
+        if title:
+            updates["title"] = title
+        
+        if updates:
+            await conversations_collection.update_one(
+                {"conversation_id": conversation_id},
+                {"$set": updates}
+            )
+        
+        return {"success": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.delete("/api/conversation/{conversation_id}")
+async def delete_conversation(conversation_id: str):
+    """Delete a conversation (soft delete)"""
+    try:
+        conversations_collection = db["conversations"]
+        
+        # Soft delete - just mark as inactive
+        await conversations_collection.update_one(
+            {"conversation_id": conversation_id},
+            {"$set": {"is_active": False}}
+        )
+        
+        return {"success": True}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

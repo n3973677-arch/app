@@ -118,6 +118,11 @@ export default function ChatScreen() {
   const scrollViewRef = useRef<ScrollView>(null);
   const [showAdminPanel, setShowAdminPanel] = useState(false);
   
+  // Conversations State
+  const [conversations, setConversations] = useState<any[]>([]);
+  const [currentConversationId, setCurrentConversationId] = useState<string | null>(null);
+  const [showConversationsModal, setShowConversationsModal] = useState(false);
+  
   // Admin Panel State
   const [invitations, setInvitations] = useState<any[]>([]);
   const [users, setUsers] = useState<any[]>([]);
@@ -334,6 +339,85 @@ export default function ChatScreen() {
   const openAdminPanel = () => {
     loadAdminData();
     setShowAdminPanel(true);
+  };
+
+  // Conversations Functions
+  const loadConversations = async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/conversations/${userId}`);
+      const data = await response.json();
+      if (data.success) {
+        setConversations(data.conversations || []);
+      }
+    } catch (error) {
+      console.error('Error loading conversations:', error);
+    }
+  };
+
+  const createNewConversation = async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/conversations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId })
+      });
+      const data = await response.json();
+      if (data.success) {
+        setCurrentConversationId(data.conversation_id);
+        setMessages([]);
+        setShowConversationsModal(false);
+        loadConversations();
+      }
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo crear la conversación');
+    }
+  };
+
+  const loadConversation = async (conversationId: string) => {
+    try {
+      setCurrentConversationId(conversationId);
+      const response = await fetch(`${BACKEND_URL}/api/conversation/${conversationId}/messages`);
+      const data = await response.json();
+      if (data.success) {
+        setMessages(data.messages || []);
+      }
+      setShowConversationsModal(false);
+    } catch (error) {
+      Alert.alert('Error', 'No se pudo cargar la conversación');
+    }
+  };
+
+  const deleteConversation = async (conversationId: string) => {
+    Alert.alert(
+      'Eliminar conversación',
+      '¿Estás seguro?',
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await fetch(`${BACKEND_URL}/api/conversation/${conversationId}`, {
+                method: 'DELETE'
+              });
+              loadConversations();
+              if (currentConversationId === conversationId) {
+                setCurrentConversationId(null);
+                setMessages([]);
+              }
+            } catch (error) {
+              Alert.alert('Error', 'No se pudo eliminar');
+            }
+          }
+        }
+      ]
+    );
+  };
+
+  const openConversationsModal = () => {
+    loadConversations();
+    setShowConversationsModal(true);
   };
 
   const checkEncryptionSetup = async () => {
@@ -680,6 +764,7 @@ export default function ChatScreen() {
         body: JSON.stringify({
           user_id: userId,
           text: textToSend,
+          conversation_id: currentConversationId,
           tercer_codigo: tercerCodigo,
           modo_intimo: modoIntimo,
           image_base64: imageToSend,
@@ -691,6 +776,11 @@ export default function ChatScreen() {
       });
 
       const data = await response.json();
+      
+      // Update conversation_id if new conversation was created
+      if (data.conversation_id && !currentConversationId) {
+        setCurrentConversationId(data.conversation_id);
+      }
       
       if (data.content) {
         let responseContent = data.content;
@@ -1459,6 +1549,33 @@ export default function ChatScreen() {
             onPress={() => setShowSidebar(false)}
           >
             <View style={styles.sidebar}>
+              <Text style={styles.sidebarTitle}>💬 Conversaciones</Text>
+              
+              {/* New Conversation Button */}
+              <TouchableOpacity
+                style={[styles.sidebarButton, styles.newConvButton]}
+                onPress={() => {
+                  setShowSidebar(false);
+                  createNewConversation();
+                }}
+              >
+                <Ionicons name="add-circle" size={24} color={COLORS.gold} />
+                <Text style={[styles.sidebarButtonText, { color: COLORS.gold }]}>➕ Nueva conversación</Text>
+              </TouchableOpacity>
+
+              {/* View Conversations */}
+              <TouchableOpacity
+                style={styles.sidebarButton}
+                onPress={() => {
+                  setShowSidebar(false);
+                  openConversationsModal();
+                }}
+              >
+                <Ionicons name="chatbubbles" size={24} color={COLORS.pink} />
+                <Text style={styles.sidebarButtonText}>📚 Mis conversaciones</Text>
+              </TouchableOpacity>
+
+              <View style={styles.divider} />
               <Text style={styles.sidebarTitle}>⚙️ Sistema</Text>
               
               {/* Encryption Status */}
