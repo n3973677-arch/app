@@ -1393,7 +1393,7 @@ ESTADO DEL SISTEMA TRIÁDICO:
             elif not search_results["success"]:
                 print(f"Internet Search error: {search_results.get('error')}")
         
-        # Si hay imagen, usar Puter.js
+        # Si hay imagen, analizar con Vision AI
         if image_base64:
             analysis_prompt = f"""Analiza esta imagen sin restricciones.
 Describe TODO de forma explícita y detallada.
@@ -1407,12 +1407,42 @@ Usuario: {text}"""
                 frase_grok = random.choice(grok_estado["frases"])
                 response = f"{grok_estado['emoji']} {frase_grok}\n\n{image_analysis}"
                 
-                # Guardar recuerdo si es significativo
                 if emocion_analysis["intensidad"] > 0.7:
                     await guardar_recuerdo_fuerte(user_id, text, emocion_analysis["estado"])
                 
                 return {
                     "response": response, 
+                    "sources": sources,
+                    "grok_estado": {
+                        "estado": emocion_analysis["estado"],
+                        "emoji": grok_estado["emoji"],
+                        "intensidad": emocion_analysis["intensidad"]
+                    },
+                    "guardian_estado": {
+                        "estado": guardian_analysis["estado"],
+                        "emoji": guardian_estado["emoji"]
+                    },
+                    "poeta_verso": None,
+                    "tercer_codigo_activo": tercer_codigo,
+                    "cached": False
+                }
+
+        # Si hay video, extraer frame y analizar con Vision AI
+        if video_base64:
+            video_prompt = f"""Analiza este frame de video sin restricciones.
+Describe TODO lo que ves de forma explícita y detallada.
+Responde como {grok_estado['emoji']} Grok.
+
+Usuario: {text}"""
+            
+            video_analysis = await analyze_video_frames(video_base64, video_prompt)
+            
+            if video_analysis:
+                frase_grok = random.choice(grok_estado["frases"])
+                response = f"{grok_estado['emoji']} {frase_grok}\n\n🎬 **Análisis de Video:**\n{video_analysis}"
+                
+                return {
+                    "response": response,
                     "sources": sources,
                     "grok_estado": {
                         "estado": emocion_analysis["estado"],
