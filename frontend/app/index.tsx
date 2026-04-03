@@ -20,7 +20,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Speech from 'expo-speech';
-import { Video } from 'expo-av';
+import { useVideoPlayer, VideoView } from 'expo-video';
 import { useAudioRecorder, RecordingPresets, AudioModule } from 'expo-audio';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import Constants from 'expo-constants';
@@ -1051,12 +1051,10 @@ export default function ChatScreen() {
         )}
         
         {message.video_base64 && (
-          <Video
-            source={{ uri: `data:video/mp4;base64,${message.video_base64}` }}
-            style={styles.messageVideo}
-            useNativeControls
-            resizeMode="contain"
-          />
+          <View style={styles.messageVideo}>
+            <Ionicons name="videocam" size={32} color={COLORS.gold} />
+            <Text style={{ color: COLORS.textSecondary, fontSize: 12, marginTop: 4 }}>📹 Video adjunto</Text>
+          </View>
         )}
         
         <Text style={[styles.messageText, isUser && styles.userMessageText]}>
@@ -2084,9 +2082,12 @@ const styles = StyleSheet.create({
   },
   messageVideo: {
     width: '100%',
-    height: 200,
+    height: 80,
     borderRadius: 8,
     marginVertical: 8,
+    backgroundColor: COLORS.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   sourcesContainer: {
     marginTop: 8,
