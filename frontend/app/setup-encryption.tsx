@@ -15,6 +15,19 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { generateEncryptionKey } from '../utils/encryption';
 
+const COLORS = {
+  background: '#0a0a0a',
+  surface: '#1a1a2e',
+  surfaceLight: '#16213e',
+  gold: '#d4af37',
+  pink: '#ff6b9d',
+  text: '#ffffff',
+  textSecondary: '#888888',
+  border: 'rgba(212, 175, 55, 0.2)',
+  success: '#4ade80',
+  error: '#f87171',
+};
+
 export default function SetupEncryption() {
   const router = useRouter();
   const [password, setPassword] = useState('');
@@ -23,7 +36,6 @@ export default function SetupEncryption() {
   const [loading, setLoading] = useState(false);
 
   const handleSetup = async () => {
-    // Validation
     if (!password || password.length < 8) {
       Alert.alert('Error', 'La contraseña debe tener al menos 8 caracteres');
       return;
@@ -37,12 +49,11 @@ export default function SetupEncryption() {
     setLoading(true);
 
     try {
-      // Generate encryption key
       await generateEncryptionKey(password);
 
       Alert.alert(
         '🔒 Encriptación Activada',
-        'Tus mensajes, imágenes y videos ahora están completamente encriptados. Solo tú puedes leerlos.\n\n⚠️ IMPORTANTE: Si olvidas esta contraseña, perderás TODOS tus datos permanentemente.',
+        'Tus mensajes están completamente encriptados.\n\n⚠️ Si olvidas esta contraseña, perderás TODOS tus datos.',
         [
           {
             text: 'Entendido',
@@ -65,28 +76,31 @@ export default function SetupEncryption() {
         style={styles.container}
       >
         <ScrollView contentContainerStyle={styles.scrollContent}>
+          <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+            <Ionicons name="arrow-back" size={24} color={COLORS.text} />
+            <Text style={styles.backText}>Volver</Text>
+          </TouchableOpacity>
+
           <View style={styles.header}>
-            <Ionicons name="shield-checkmark" size={80} color="#4dabf7" />
+            <Ionicons name="shield-checkmark" size={80} color={COLORS.gold} />
             <Text style={styles.title}>🔒 Encriptación E2E</Text>
-            <Text style={styles.subtitle}>
-              Configura tu contraseña maestra
-            </Text>
+            <Text style={styles.subtitle}>Configura tu contraseña maestra</Text>
           </View>
 
           <View style={styles.infoBox}>
             <Text style={styles.infoTitle}>✨ Máxima Privacidad</Text>
             <Text style={styles.infoText}>
-              • Tus mensajes se encriptan en tu dispositivo{'\n'}
-              • Nadie puede leerlos (ni siquiera el servidor){'\n'}
+              • Mensajes encriptados en tu dispositivo{'\n'}
+              • Nadie puede leerlos (ni el servidor){'\n'}
               • Solo tú tienes la clave{'\n'}
-              • Protección tipo WhatsApp/Signal
+              • Protección tipo Signal
             </Text>
           </View>
 
           <View style={styles.warningBox}>
             <Text style={styles.warningTitle}>⚠️ MUY IMPORTANTE</Text>
             <Text style={styles.warningText}>
-              Si olvidas esta contraseña, perderás TODOS tus datos permanentemente. No hay forma de recuperarlos.
+              Si olvidas esta contraseña, perderás TODOS tus datos. No hay recuperación posible.
             </Text>
           </View>
 
@@ -98,7 +112,7 @@ export default function SetupEncryption() {
                 value={password}
                 onChangeText={setPassword}
                 placeholder="Mínimo 8 caracteres"
-                placeholderTextColor="#999"
+                placeholderTextColor={COLORS.textSecondary}
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
               />
@@ -109,7 +123,7 @@ export default function SetupEncryption() {
                 <Ionicons
                   name={showPassword ? 'eye-off' : 'eye'}
                   size={24}
-                  color="#666"
+                  color={COLORS.textSecondary}
                 />
               </TouchableOpacity>
             </View>
@@ -120,7 +134,7 @@ export default function SetupEncryption() {
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               placeholder="Repite la contraseña"
-              placeholderTextColor="#999"
+              placeholderTextColor={COLORS.textSecondary}
               secureTextEntry={!showPassword}
               autoCapitalize="none"
             />
@@ -131,7 +145,7 @@ export default function SetupEncryption() {
             onPress={handleSetup}
             disabled={loading}
           >
-            <Ionicons name="shield-checkmark" size={24} color="#fff" />
+            <Ionicons name="shield-checkmark" size={24} color={COLORS.background} />
             <Text style={styles.setupButtonText}>
               {loading ? 'Configurando...' : 'Activar Encriptación E2E'}
             </Text>
@@ -139,11 +153,9 @@ export default function SetupEncryption() {
 
           <TouchableOpacity
             style={styles.skipButton}
-            onPress={() => router.replace('/')}
+            onPress={() => router.back()}
           >
-            <Text style={styles.skipButtonText}>
-              Continuar sin encriptación
-            </Text>
+            <Text style={styles.skipButtonText}>Volver sin activar</Text>
           </TouchableOpacity>
         </ScrollView>
       </KeyboardAvoidingView>
@@ -154,10 +166,20 @@ export default function SetupEncryption() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: COLORS.background,
   },
   scrollContent: {
     padding: 24,
+  },
+  backButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  backText: {
+    color: COLORS.text,
+    fontSize: 16,
+    marginLeft: 8,
   },
   header: {
     alignItems: 'center',
@@ -166,46 +188,50 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 28,
     fontWeight: 'bold',
-    color: '#333',
+    color: COLORS.text,
     marginTop: 16,
   },
   subtitle: {
     fontSize: 16,
-    color: '#666',
+    color: COLORS.textSecondary,
     marginTop: 8,
   },
   infoBox: {
-    backgroundColor: '#d0ebff',
+    backgroundColor: 'rgba(212, 175, 55, 0.15)',
     padding: 16,
     borderRadius: 12,
     marginBottom: 16,
+    borderWidth: 1,
+    borderColor: COLORS.gold,
   },
   infoTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#1864ab',
+    color: COLORS.gold,
     marginBottom: 8,
   },
   infoText: {
     fontSize: 14,
-    color: '#1864ab',
+    color: COLORS.text,
     lineHeight: 22,
   },
   warningBox: {
-    backgroundColor: '#ffe5e5',
+    backgroundColor: 'rgba(248, 113, 113, 0.15)',
     padding: 16,
     borderRadius: 12,
     marginBottom: 24,
+    borderWidth: 1,
+    borderColor: COLORS.error,
   },
   warningTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#ff6b6b',
+    color: COLORS.error,
     marginBottom: 8,
   },
   warningText: {
     fontSize: 14,
-    color: '#ff6b6b',
+    color: COLORS.error,
     lineHeight: 22,
   },
   inputContainer: {
@@ -214,7 +240,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: COLORS.text,
     marginBottom: 8,
     marginTop: 12,
   },
@@ -224,12 +250,13 @@ const styles = StyleSheet.create({
   },
   input: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: COLORS.surfaceLight,
     borderRadius: 12,
     padding: 16,
     fontSize: 16,
     borderWidth: 2,
-    borderColor: '#e9ecef',
+    borderColor: COLORS.border,
+    color: COLORS.text,
   },
   eyeButton: {
     position: 'absolute',
@@ -237,7 +264,7 @@ const styles = StyleSheet.create({
   },
   setupButton: {
     flexDirection: 'row',
-    backgroundColor: '#4dabf7',
+    backgroundColor: COLORS.gold,
     padding: 18,
     borderRadius: 12,
     alignItems: 'center',
@@ -250,7 +277,7 @@ const styles = StyleSheet.create({
   setupButtonText: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#fff',
+    color: COLORS.background,
     marginLeft: 8,
   },
   skipButton: {
@@ -259,7 +286,7 @@ const styles = StyleSheet.create({
   },
   skipButtonText: {
     fontSize: 14,
-    color: '#666',
+    color: COLORS.textSecondary,
     textDecorationLine: 'underline',
   },
 });

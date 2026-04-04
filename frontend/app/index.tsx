@@ -34,6 +34,7 @@ import {
   decryptText,
   encryptBase64,
   decryptBase64,
+  resetEncryption,
 } from '../utils/encryption';
 
 const BACKEND_URL = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
@@ -438,20 +439,25 @@ export default function ChatScreen() {
         return;
       }
 
+      await audioRecorder.prepareToRecordAsync();
       audioRecorder.record();
       setIsRecordingMusic(true);
       setShowMusicModal(true);
+      setRecognizedSong(null);
       
-      // Auto-stop después de 10 segundos
-      setTimeout(async () => {
-        if (audioRecorder.isRecording) {
-          await stopMusicRecording();
-        }
-      }, 10000);
+      // Auto-stop después de 12 segundos
+      setTimeout(() => {
+        setIsRecordingMusic(prev => {
+          if (prev) {
+            stopMusicRecording();
+          }
+          return false;
+        });
+      }, 12000);
       
     } catch (error) {
       console.error('Error starting recording:', error);
-      Alert.alert('Error', 'No se pudo iniciar la grabación');
+      Alert.alert('Error', 'No se pudo iniciar la grabación. Verifica los permisos del micrófono.');
     }
   };
 
@@ -464,12 +470,10 @@ export default function ChatScreen() {
       const uri = audioRecorder.uri;
       
       if (uri) {
-        // Leer el archivo como base64
         const base64 = await FileSystem.readAsStringAsync(uri, {
           encoding: FileSystem.EncodingType.Base64,
         });
         
-        // Enviar al backend para reconocer
         const response = await fetch(`${BACKEND_URL}/api/recognize-music`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -484,7 +488,8 @@ export default function ChatScreen() {
         if (data.success) {
           setRecognizedSong(data);
         } else {
-          Alert.alert('No encontrada', data.message || 'No se pudo reconocer la canción. Intenta con un fragmento más claro.');
+          setRecognizedSong(null);
+          Alert.alert('🎵 No encontrada', data.message || 'No se pudo reconocer la canción. Intenta con un fragmento más largo y claro.');
         }
       }
     } catch (error) {
@@ -500,6 +505,31 @@ export default function ChatScreen() {
     setRecognizedSong(null);
     setIsRecordingMusic(false);
     setMusicLoading(false);
+  };
+
+  const toggleEncryption = async () => {
+    if (isEncrypted) {
+      Alert.alert(
+        '🔓 Desactivar Encriptación',
+        '¿Seguro que quieres desactivar E2E? Los mensajes futuros no estarán encriptados.',
+        [
+          { text: 'Cancelar', style: 'cancel' },
+          {
+            text: 'Desactivar',
+            style: 'destructive',
+            onPress: async () => {
+              await resetEncryption();
+              setEncryptionKey(null);
+              setIsEncrypted(false);
+              Alert.alert('🔓', 'Encriptación E2E desactivada');
+            }
+          }
+        ]
+      );
+    } else {
+      setShowSidebar(false);
+      router.push('/setup-encryption');
+    }
   };
 
   const checkEncryptionSetup = async () => {
@@ -1664,30 +1694,20 @@ export default function ChatScreen() {
               <View style={styles.divider} />
               <Text style={styles.sidebarTitle}>⚙️ Sistema</Text>
               
-              {/* Encryption Status */}
-              <View style={[styles.sidebarButton, isEncrypted ? styles.encryptedBox : styles.unencryptedBox]}>
+              {/* Encryption Status - Clickable toggle */}
+              <TouchableOpacity
+                style={[styles.sidebarButton, isEncrypted ? styles.encryptedBox : styles.unencryptedBox]}
+                onPress={toggleEncryption}
+              >
                 <Ionicons
                   name={isEncrypted ? 'shield-checkmark' : 'shield-outline'}
                   size={24}
                   color={isEncrypted ? '#51cf66' : '#ff6b6b'}
                 />
                 <Text style={styles.sidebarButtonText}>
-                  {isEncrypted ? '🔒 E2E Activa' : '🔓 Sin Encriptar'}
+                  {isEncrypted ? '🔒 E2E Activa (toca para desactivar)' : '🔓 Sin Encriptar (toca para activar)'}
                 </Text>
-              </View>
-
-              {!isEncrypted && (
-                <TouchableOpacity
-                  style={[styles.sidebarButton, styles.setupEncryptionButton]}
-                  onPress={() => {
-                    setShowSidebar(false);
-                    router.push('/setup-encryption');
-                  }}
-                >
-                  <Ionicons name="lock-closed" size={24} color="#4dabf7" />
-                  <Text style={styles.sidebarButtonText}>🔐 Activar E2E</Text>
-                </TouchableOpacity>
-              )}
+              </TouchableOpacity>
 
               <View style={styles.divider} />
               <Text style={styles.sectionTitle}>✨ Premium</Text>
