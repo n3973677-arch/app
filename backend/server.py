@@ -715,9 +715,11 @@ class MessageRequest(BaseModel):
     modo_intimo: bool = False
     image_base64: Optional[str] = None
     video_base64: Optional[str] = None
+    audio_base64: Optional[str] = None
     personality: str = "grok"
     use_memory: bool = True
     use_internet: bool = False
+    auto_destruct_minutes: Optional[int] = None
 
 class ClearHistoryRequest(BaseModel):
     user_id: str
@@ -728,6 +730,7 @@ class MessageResponse(BaseModel):
     timestamp: str
     image_base64: Optional[str] = None
     video_base64: Optional[str] = None
+    audio_base64: Optional[str] = None
     sources: Optional[List[str]] = None
     grok_estado: Optional[Dict] = None
     guardian_estado: Optional[Dict] = None
@@ -735,6 +738,11 @@ class MessageResponse(BaseModel):
     tercer_codigo_activo: bool = False
     cached: bool = False
     conversation_id: Optional[str] = None
+
+class ReactionRequest(BaseModel):
+    message_id: str
+    user_id: str
+    emoji: str
 
 class ExportRequest(BaseModel):
     user_id: str
@@ -1953,8 +1961,16 @@ async def send_message(request: MessageRequest):
             "content": request.text,
             "timestamp": timestamp_now,
             "image_base64": request.image_base64,
-            "video_base64": request.video_base64
+            "video_base64": request.video_base64,
+            "audio_base64": request.audio_base64
         }
+        
+        # Auto-destruct timer
+        if request.auto_destruct_minutes and request.auto_destruct_minutes > 0:
+            from datetime import timedelta
+            destruct_time = datetime.now() + timedelta(minutes=request.auto_destruct_minutes)
+            user_message["auto_destruct_at"] = destruct_time.isoformat()
+        
         await messages_collection.insert_one(user_message)
         
         result = await generate_triadic_response(
@@ -2477,9 +2493,92 @@ async def root():
             "analisis_documentos",
             "busqueda_internet",
             "multimedia_sin_censura",
-            "e2e_encryption"
+            "e2e_encryption",
+            "reacciones",
+            "autodestruccion",
+            "notas_de_voz"
         ]
     }
+
+# ============================================================================
+# REACTIONS ENDPOINT
+# ============================================================================
+
+@app.post("/api/reactions")
+async def add_reaction(request: ReactionRequest):
+    """Añadir o quitar reacción a un mensaje"""
+    try:
+        messages_collection = db["messages"]
+        message = await messages_collection.find_one({"_id": request.message_id})
+        
+        # Use timestamp as message identifier if _id doesn't work
+        if not message:
+            message = await messages_collection.find_one({
+                "user_id": request.user_id,
+                "timestamp": request.message_id
+            })
+        
+        # Toggle reaction
+        reactions_collection = db["reactions"]
+        existing = await reactions_collection.find_one({
+            "message_id": request.message_id,
+            "user_id": request.user_id,
+            "emoji": request.emoji
+        })
+        
+        if existing:
+            await reactions_collection.delete_one({"_id": existing["_id"]})
+            return {"success": True, "action": "removed", "emoji": request.emoji}
+        else:
+            await reactions_collection.insert_one({
+                "message_id": request.message_id,
+                "user_id": request.user_id,
+                "emoji": request.emoji,
+                "timestamp": datetime.now().isoformat()
+            })
+            return {"success": True, "action": "added", "emoji": request.emoji}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/reactions/{message_id}")
+async def get_reactions(message_id: str):
+    """Obtener reacciones de un mensaje"""
+    try:
+        reactions_collection = db["reactions"]
+        cursor = reactions_collection.find(
+            {"message_id": message_id},
+            {"_id": 0}
+        )
+        reactions = await cursor.to_list(length=50)
+        
+        # Group by emoji
+        emoji_counts = {}
+        for r in reactions:
+            emoji = r["emoji"]
+            if emoji not in emoji_counts:
+                emoji_counts[emoji] = 0
+            emoji_counts[emoji] += 1
+        
+        return {"success": True, "reactions": emoji_counts, "total": len(reactions)}
+    except Exception as e:
+        return {"success": False, "reactions": {}}
+
+# ============================================================================
+# AUTO-DESTRUCT CLEANUP
+# ============================================================================
+
+@app.post("/api/cleanup-expired")
+async def cleanup_expired_messages():
+    """Limpiar mensajes autodestructivos expirados"""
+    try:
+        messages_collection = db["messages"]
+        now = datetime.now().isoformat()
+        result = await messages_collection.delete_many({
+            "auto_destruct_at": {"$exists": True, "$lte": now}
+        })
+        return {"success": True, "deleted": result.deleted_count}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
 
 if __name__ == "__main__":
     import uvicorn

@@ -65,6 +65,7 @@ interface Message {
   timestamp: string;
   image_base64?: string;
   video_base64?: string;
+  audio_base64?: string;
   sources?: string[];
   grok_estado?: {
     estado: string;
@@ -80,6 +81,7 @@ interface Message {
   poeta_verso?: string;
   tercer_codigo_activo?: boolean;
   cached?: boolean;
+  reactions?: { [emoji: string]: number };
 }
 
 interface Personality {
@@ -159,6 +161,20 @@ export default function ChatScreen() {
   const [currentGuardianEstado, setCurrentGuardianEstado] = useState<any>(null);
   const [showTriadicStatus, setShowTriadicStatus] = useState(false);
   const [ragEnabled, setRagEnabled] = useState(true);
+
+  // Voice Notes State
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const voiceRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+
+  // Auto-speak State
+  const [autoSpeak, setAutoSpeak] = useState(false);
+
+  // Reactions State  
+  const [showReactionPicker, setShowReactionPicker] = useState<number | null>(null);
+  const REACTION_EMOJIS = ['❤️', '😂', '🔥', '👏', '😮', '😢', '💯', '🌹'];
+
+  // Auto-destruct State
+  const [autoDestructMinutes, setAutoDestructMinutes] = useState<number>(0);
 
   // Check authentication on mount
   useEffect(() => {
@@ -532,6 +548,119 @@ export default function ChatScreen() {
     }
   };
 
+  // Voice Note Functions
+  const startVoiceNote = async () => {
+    try {
+      const permStatus = await AudioModule.requestRecordingPermissionsAsync();
+      if (!permStatus.granted) {
+        Alert.alert('Permiso denegado', 'Necesitamos acceso al micrófono');
+        return;
+      }
+      await voiceRecorder.prepareToRecordAsync();
+      voiceRecorder.record();
+      setIsRecordingVoice(true);
+    } catch (error) {
+      console.error('Voice note error:', error);
+      Alert.alert('Error', 'No se pudo iniciar la grabación de voz');
+    }
+  };
+
+  const stopVoiceNote = async () => {
+    try {
+      setIsRecordingVoice(false);
+      await voiceRecorder.stop();
+      const uri = voiceRecorder.uri;
+      
+      if (uri) {
+        const base64 = await FileSystem.readAsStringAsync(uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+        
+        // Send voice note as a message
+        const userMessage: Message = {
+          role: 'user',
+          content: '🎤 Nota de voz',
+          timestamp: new Date().toISOString(),
+        };
+        setMessages(prev => [...prev, userMessage]);
+        setLoading(true);
+        
+        try {
+          const response = await fetch(`${BACKEND_URL}/api/message`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_id: userId,
+              text: '🎤 [El usuario envió una nota de voz. Responde como si hubieras escuchado su mensaje.]',
+              audio_base64: base64,
+              conversation_id: currentConversationId,
+              personality: activePersonality,
+              use_memory: useMemory,
+              use_internet: useInternet,
+              auto_destruct_minutes: autoDestructMinutes > 0 ? autoDestructMinutes : undefined,
+            }),
+          });
+          
+          const data = await response.json();
+          if (data.content) {
+            const assistantMsg: Message = {
+              role: 'assistant',
+              content: data.content,
+              timestamp: data.timestamp,
+              sources: data.sources,
+              grok_estado: data.grok_estado,
+            };
+            setMessages(prev => [...prev, assistantMsg]);
+            
+            if (autoSpeak && data.content) {
+              speakText(data.content);
+            }
+          }
+        } catch (error) {
+          Alert.alert('Error', 'No se pudo enviar la nota de voz');
+        } finally {
+          setLoading(false);
+        }
+      }
+    } catch (error) {
+      console.error('Voice note stop error:', error);
+    }
+  };
+
+  // Reaction Functions
+  const addReaction = async (messageIndex: number, emoji: string) => {
+    const message = messages[messageIndex];
+    if (!message) return;
+    
+    try {
+      await fetch(`${BACKEND_URL}/api/reactions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message_id: message.timestamp,
+          user_id: userId,
+          emoji: emoji,
+        }),
+      });
+      
+      // Update local state
+      setMessages(prev => prev.map((msg, idx) => {
+        if (idx === messageIndex) {
+          const currentReactions = msg.reactions || {};
+          const count = currentReactions[emoji] || 0;
+          return {
+            ...msg,
+            reactions: { ...currentReactions, [emoji]: count > 0 ? 0 : 1 }
+          };
+        }
+        return msg;
+      }));
+    } catch (error) {
+      console.error('Reaction error:', error);
+    }
+    setShowReactionPicker(null);
+  };
+
   const checkEncryptionSetup = async () => {
     try {
       const setupDone = await isEncryptionSetup();
@@ -882,6 +1011,7 @@ export default function ChatScreen() {
           personality: activePersonality,
           use_memory: useMemory,
           use_internet: useInternet,
+          auto_destruct_minutes: autoDestructMinutes > 0 ? autoDestructMinutes : undefined,
         }),
       });
 
@@ -924,6 +1054,11 @@ export default function ChatScreen() {
           tercer_codigo_activo: data.tercer_codigo_activo,
           cached: data.cached,
         }]);
+
+        // Auto-speak response
+        if (autoSpeak && responseContent) {
+          speakText(responseContent);
+        }
       }
     } catch (error) {
       Alert.alert('Error', 'No se pudo enviar el mensaje');
@@ -1123,6 +1258,36 @@ export default function ChatScreen() {
               <Text key={i} style={styles.sourceLink} numberOfLines={1}>
                 {i + 1}. {source}
               </Text>
+            ))}
+          </View>
+        )}
+
+        {/* Reactions */}
+        <View style={styles.reactionRow}>
+          {message.reactions && Object.entries(message.reactions).filter(([, count]) => count > 0).map(([emoji, count]) => (
+            <View key={emoji} style={styles.reactionBubble}>
+              <Text style={styles.reactionEmoji}>{emoji}</Text>
+            </View>
+          ))}
+          <TouchableOpacity
+            style={styles.addReactionBtn}
+            onPress={() => setShowReactionPicker(showReactionPicker === index ? null : index)}
+          >
+            <Text style={styles.addReactionText}>+</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* Reaction Picker */}
+        {showReactionPicker === index && (
+          <View style={styles.reactionPicker}>
+            {REACTION_EMOJIS.map((emoji) => (
+              <TouchableOpacity
+                key={emoji}
+                style={styles.reactionOption}
+                onPress={() => addReaction(index, emoji)}
+              >
+                <Text style={styles.reactionOptionText}>{emoji}</Text>
+              </TouchableOpacity>
             ))}
           </View>
         )}
@@ -1335,17 +1500,44 @@ export default function ChatScreen() {
                 color={isRecordingMusic ? COLORS.error : COLORS.success}
               />
             </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.mediaButton, autoSpeak && { backgroundColor: 'rgba(74, 222, 128, 0.3)' }]}
+              onPress={() => setAutoSpeak(!autoSpeak)}
+            >
+              <Ionicons name={autoSpeak ? 'volume-high' : 'volume-mute'} size={22} color={autoSpeak ? COLORS.success : COLORS.textSecondary} />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.mediaButton, autoDestructMinutes > 0 && { backgroundColor: 'rgba(248, 113, 113, 0.3)' }]}
+              onPress={() => {
+                const options = [0, 1, 5, 15, 60];
+                const labels = ['Off', '1 min', '5 min', '15 min', '1 hora'];
+                const next = options[(options.indexOf(autoDestructMinutes) + 1) % options.length];
+                setAutoDestructMinutes(next);
+                if (next > 0) {
+                  Alert.alert('💣', `Autodestrucción: ${labels[options.indexOf(next)]}`);
+                }
+              }}
+            >
+              <Ionicons name="timer" size={22} color={autoDestructMinutes > 0 ? COLORS.error : COLORS.textSecondary} />
+            </TouchableOpacity>
           </View>
           
           <View style={styles.inputRow}>
+            <TouchableOpacity
+              style={[styles.voiceButton, isRecordingVoice && styles.voiceButtonActive]}
+              onPress={isRecordingVoice ? stopVoiceNote : startVoiceNote}
+            >
+              <Ionicons name={isRecordingVoice ? 'stop' : 'mic'} size={22} color={isRecordingVoice ? '#fff' : COLORS.pink} />
+            </TouchableOpacity>
             <TextInput
               style={styles.input}
               value={inputText}
               onChangeText={setInputText}
-              placeholder="Escribe un mensaje..."
-              placeholderTextColor="#999"
+              placeholder={isRecordingVoice ? '🎤 Grabando...' : 'Escribe un mensaje...'}
+              placeholderTextColor={isRecordingVoice ? COLORS.error : '#999'}
               multiline
-              maxLength={500}
+              maxLength={2000}
+              editable={!isRecordingVoice}
             />
             <TouchableOpacity
               style={[styles.sendButton, loading && styles.sendButtonDisabled]}
@@ -3087,5 +3279,67 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: COLORS.textSecondary,
     marginTop: 3,
+  },
+  // Voice Button Styles
+  voiceButton: {
+    width: 44,
+    height: 44,
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  voiceButtonActive: {
+    backgroundColor: COLORS.error,
+  },
+  // Reaction Styles
+  reactionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    marginTop: 6,
+    alignItems: 'center',
+  },
+  reactionBubble: {
+    backgroundColor: 'rgba(212, 175, 55, 0.2)',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    marginRight: 4,
+    marginBottom: 2,
+  },
+  reactionEmoji: {
+    fontSize: 16,
+  },
+  addReactionBtn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: COLORS.surfaceLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  addReactionText: {
+    fontSize: 14,
+    color: COLORS.textSecondary,
+  },
+  reactionPicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: COLORS.surfaceLight,
+    borderRadius: 12,
+    padding: 8,
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  reactionOption: {
+    padding: 6,
+    marginRight: 4,
+  },
+  reactionOptionText: {
+    fontSize: 22,
   },
 });
