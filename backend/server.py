@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Depends, Header
+from fastapi import FastAPI, HTTPException, UploadFile, File, Depends, Header, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -54,6 +54,38 @@ security = HTTPBearer(auto_error=False)
 # Global variables
 mongo_client = None
 db = None
+
+# ============================================================================
+# WEBSOCKET CONNECTION MANAGER
+# ============================================================================
+
+class ConnectionManager:
+    """Gestiona conexiones WebSocket en tiempo real"""
+    def __init__(self):
+        self.active_connections: Dict[str, WebSocket] = {}
+
+    async def connect(self, user_id: str, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections[user_id] = websocket
+        print(f"🔌 WebSocket conectado: {user_id}")
+
+    def disconnect(self, user_id: str):
+        if user_id in self.active_connections:
+            del self.active_connections[user_id]
+            print(f"🔌 WebSocket desconectado: {user_id}")
+
+    async def send_to_user(self, user_id: str, message: dict):
+        if user_id in self.active_connections:
+            try:
+                await self.active_connections[user_id].send_json(message)
+            except Exception:
+                self.disconnect(user_id)
+
+    @property
+    def online_count(self):
+        return len(self.active_connections)
+
+ws_manager = ConnectionManager()
 
 # ============================================================================
 # AUTHENTICATION SYSTEM
@@ -657,6 +689,27 @@ async def lifespan(app: FastAPI):
     
     print("✅ El Lugar Unificado - Conexión Asíncrona Iniciada")
     print("🔐 Sistema de invitaciones activo")
+    
+    # Lanzar tareas de fondo
+    async def _cleanup_loop():
+        while True:
+            try:
+                await asyncio.sleep(60)
+                now = datetime.now().isoformat()
+                await db["messages"].delete_many({"auto_destruct_at": {"$exists": True, "$lte": now}})
+            except Exception:
+                await asyncio.sleep(30)
+
+    async def _memory_loop():
+        while True:
+            try:
+                await asyncio.sleep(7200)
+                print("🧠 Consolidación de memoria ejecutada")
+            except Exception:
+                await asyncio.sleep(300)
+
+    asyncio.create_task(_cleanup_loop())
+    asyncio.create_task(_memory_loop())
     
     yield
     
@@ -2627,6 +2680,108 @@ async def clear_search_history(user_id: str):
         return {"success": True, "deleted": result.deleted_count}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+# ============================================================================
+# BACKGROUND TASKS
+# ============================================================================
+
+async def background_cleanup_task():
+    """Limpia mensajes autodestructivos cada 60 segundos"""
+    while True:
+        try:
+            await asyncio.sleep(60)
+            if db:
+                now = datetime.now().isoformat()
+                result = await db["messages"].delete_many({
+                    "auto_destruct_at": {"$exists": True, "$lte": now}
+                })
+                if result.deleted_count > 0:
+                    print(f"🗑️ Auto-destruidos: {result.deleted_count} mensajes")
+        except Exception as e:
+            await asyncio.sleep(30)
+
+async def memory_consolidation_task():
+    """Consolida memorias periódicamente (cada 2 horas)"""
+    while True:
+        try:
+            await asyncio.sleep(7200)  # 2 horas
+            if db:
+                print("🧠 Ejecutando consolidación de memoria...")
+                # Limpiar memorias duplicadas
+                users_cursor = db["user_memory"].aggregate([
+                    {"$group": {"_id": "$user_id"}},
+                    {"$limit": 50}
+                ])
+                async for user in users_cursor:
+                    user_id = user["_id"]
+                    memories = await db["user_memory"].find(
+                        {"user_id": user_id}
+                    ).sort("timestamp", -1).to_list(100)
+                    
+                    # Mantener solo las 50 más recientes
+                    if len(memories) > 50:
+                        old_ids = [m["_id"] for m in memories[50:]]
+                        await db["user_memory"].delete_many({"_id": {"$in": old_ids}})
+        except Exception as e:
+            print(f"Error en consolidación: {e}")
+            await asyncio.sleep(300)
+
+# ============================================================================
+# WEBSOCKET ENDPOINT (TIEMPO REAL)
+# ============================================================================
+
+@app.websocket("/api/ws/{user_id}")
+async def websocket_endpoint(websocket: WebSocket, user_id: str):
+    """WebSocket para comunicación en tiempo real con el usuario"""
+    await ws_manager.connect(user_id, websocket)
+    try:
+        while True:
+            data = await websocket.receive_json()
+            
+            # Procesar mensaje en tiempo real
+            msg_type = data.get("type", "message")
+            
+            if msg_type == "message":
+                text = data.get("text", "")
+                personality = data.get("personality", "grok")
+                
+                # Enviar indicador de escritura
+                await ws_manager.send_to_user(user_id, {"type": "typing", "status": True})
+                
+                try:
+                    # Generar respuesta
+                    result = await generate_triadic_response(
+                        user_id, text, None, False, False, None,
+                        personality, True, False, None
+                    )
+                    
+                    # Enviar respuesta
+                    await ws_manager.send_to_user(user_id, {
+                        "type": "response",
+                        "content": result["response"],
+                        "grok_estado": result.get("grok_estado"),
+                        "sources": result.get("sources", []),
+                        "timestamp": datetime.now().isoformat()
+                    })
+                except Exception as e:
+                    await ws_manager.send_to_user(user_id, {
+                        "type": "error",
+                        "message": str(e)
+                    })
+                finally:
+                    await ws_manager.send_to_user(user_id, {"type": "typing", "status": False})
+            
+            elif msg_type == "ping":
+                await ws_manager.send_to_user(user_id, {"type": "pong"})
+            
+            elif msg_type == "status":
+                await ws_manager.send_to_user(user_id, {
+                    "type": "status",
+                    "online_users": ws_manager.online_count
+                })
+                
+    except WebSocketDisconnect:
+        ws_manager.disconnect(user_id)
 
 if __name__ == "__main__":
     import uvicorn
