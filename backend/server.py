@@ -1,6 +1,6 @@
-from fastapi import FastAPI, HTTPException, UploadFile, File, Depends, Header, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, UploadFile, File, Depends, Header, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import StreamingResponse, JSONResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr
 from typing import Optional, List, Dict, Any
@@ -15,11 +15,16 @@ import hashlib
 import io
 import secrets
 import bcrypt
+import logging
 from jose import jwt, JWTError
 from contextlib import asynccontextmanager
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+from slowapi import Limiter
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 import requests
 import httpx
 from reportlab.lib.pagesizes import letter
@@ -27,6 +32,10 @@ from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, HRFlowable
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.colors import HexColor
 from reportlab.lib.units import inch
+
+# Logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+logger = logging.getLogger(__name__)
 
 # Try to import VideoContent
 try:
@@ -42,11 +51,22 @@ load_dotenv()
 MONGO_URL = os.getenv("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.getenv("DB_NAME", "el_lugar_db")
 EMERGENT_LLM_KEY = os.getenv("EMERGENT_LLM_KEY")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "https://triadic-chat.preview.emergentagent.com")
 
-# JWT Configuration
-JWT_SECRET = os.getenv("JWT_SECRET", "el-lugar-secret-key-2024-grok-guardian-poeta")
+# JWT Configuration (Seguro)
+JWT_SECRET = os.getenv("JWT_SECRET")
+if not JWT_SECRET:
+    JWT_SECRET = secrets.token_hex(64)
+    logger.warning("⚠️ JWT_SECRET no configurado, usando generado dinámicamente")
 JWT_ALGORITHM = "HS256"
-JWT_EXPIRATION_HOURS = 72
+JWT_EXPIRATION_HOURS = 12
+
+# Admin password from env
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "lagrokdejuan")
+
+# Multimedia limits
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10MB
+MAX_VIDEO_SIZE = 50 * 1024 * 1024  # 50MB
 
 # Security
 security = HTTPBearer(auto_error=False)
@@ -100,19 +120,25 @@ def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode('utf-8'), hashed.encode('utf-8'))
 
 def create_token(user_id: str, email: str, role: str) -> str:
-    """Create JWT token"""
+    """Create JWT token with issuer and audience"""
     payload = {
         "user_id": user_id,
         "email": email,
         "role": role,
-        "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRATION_HOURS)
+        "iss": "el-lugar-api",
+        "aud": "el-lugar-client",
+        "exp": datetime.utcnow() + timedelta(hours=JWT_EXPIRATION_HOURS),
+        "iat": datetime.utcnow()
     }
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 def decode_token(token: str) -> Optional[Dict]:
-    """Decode JWT token"""
+    """Decode JWT token with issuer/audience validation"""
     try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        payload = jwt.decode(
+            token, JWT_SECRET, algorithms=[JWT_ALGORITHM],
+            issuer="el-lugar-api", audience="el-lugar-client"
+        )
         return payload
     except JWTError:
         return None
@@ -675,7 +701,7 @@ async def lifespan(app: FastAPI):
         if not admin_exists:
             admin_user = {
                 "email": admin_email,
-                "password": hash_password("lagrokdejuan"),
+                "password": hash_password(ADMIN_PASSWORD),
                 "name": "Makelnay",
                 "role": "admin",
                 "created_at": datetime.now().isoformat(),
@@ -716,11 +742,25 @@ async def lifespan(app: FastAPI):
     if mongo_client:
         mongo_client.close()
 
-app = FastAPI(lifespan=lifespan)
+app = FastAPI(title="El Lugar AI - Secured", lifespan=lifespan)
 
+# Rate Limiting (#7)
+limiter = Limiter(key_func=get_remote_address)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, lambda r, e: JSONResponse(
+    status_code=429, content={"detail": "Demasiadas peticiones. Espera un momento."}
+))
+app.add_middleware(SlowAPIMiddleware)
+
+# CORS Seguro (#3)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://ellugar.app",
+        "https://www.ellugar.app",
+        "https://triadic-chat.preview.emergentagent.com",
+        "http://localhost:3000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -732,7 +772,7 @@ app.add_middleware(
 
 # Auth Models
 class LoginRequest(BaseModel):
-    email: str
+    email: EmailStr
     password: str
 
 class RegisterRequest(BaseModel):
@@ -1588,7 +1628,11 @@ Pregunta del usuario: {text}"""
                 for msg in recent_messages:
                     conversation_context += f"{msg['role']}: {msg['content'][:300]}\n"
             
-            full_text = text + conversation_context
+            full_text = f"""MENSAJE DEL USUARIO:
+{text[:4000]}
+
+CONTEXTO:
+{conversation_context[:6000]}"""
             
             file_contents = []
             if image_base64:
@@ -1686,22 +1730,24 @@ async def health_check():
 # ============================================================================
 
 @app.post("/api/auth/login")
-async def login(request: LoginRequest):
+@limiter.limit("5/minute")
+async def login(request: Request, login_req: LoginRequest):
     """Login with email and password"""
     try:
         users_collection = db["users"]
-        user = await users_collection.find_one({"email": request.email})
+        user = await users_collection.find_one({"email": login_req.email})
         
         if not user:
-            return AuthResponse(success=False, message="Usuario no encontrado")
+            return AuthResponse(success=False, message="Credenciales inválidas")
         
-        if not verify_password(request.password, user["password"]):
-            return AuthResponse(success=False, message="Contraseña incorrecta")
+        if not verify_password(login_req.password, user["password"]):
+            return AuthResponse(success=False, message="Credenciales inválidas")
         
         if not user.get("is_active", True):
             return AuthResponse(success=False, message="Cuenta desactivada")
         
         token = create_token(str(user["_id"]), user["email"], user["role"])
+        logger.info(f"Login exitoso: {user['email']}")
         
         return AuthResponse(
             success=True,
@@ -1713,7 +1759,8 @@ async def login(request: LoginRequest):
             }
         )
     except Exception as e:
-        return AuthResponse(success=False, message=str(e))
+        logger.exception("Login error")
+        return AuthResponse(success=False, message="Error interno del servidor")
 
 @app.post("/api/auth/register")
 async def register(request: RegisterRequest):
@@ -2003,6 +2050,20 @@ async def get_recuerdos(user_id: str):
 @app.post("/api/message", response_model=MessageResponse)
 async def send_message(request: MessageRequest):
     try:
+        # #19: Validar longitud de prompt
+        if len(request.text) > 5000:
+            raise HTTPException(status_code=400, detail="Mensaje demasiado largo (máx 5000)")
+        
+        # #9: Validar tamaño multimedia
+        if request.image_base64:
+            img_size = len(base64.b64decode(request.image_base64))
+            if img_size > MAX_IMAGE_SIZE:
+                raise HTTPException(status_code=413, detail="Imagen demasiado grande (máx 10MB)")
+        if request.video_base64:
+            vid_size = len(base64.b64decode(request.video_base64))
+            if vid_size > MAX_VIDEO_SIZE:
+                raise HTTPException(status_code=413, detail="Video demasiado grande (máx 50MB)")
+
         messages_collection = db["messages"]
         conversations_collection = db["conversations"]
         
