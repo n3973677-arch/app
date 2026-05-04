@@ -873,6 +873,13 @@ export default function ChatScreen() {
       }
     } catch (error) {
       console.error('Error loading history:', error);
+      // Fallback: load from offline cache
+      try {
+        const cached = await AsyncStorage.getItem('cached_messages');
+        if (cached) {
+          setMessages(JSON.parse(cached));
+        }
+      } catch (e) {}
     }
   };
 

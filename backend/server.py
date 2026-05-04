@@ -1432,7 +1432,7 @@ ESTADO DEL SISTEMA TRIÁDICO:
         # Búsqueda en internet
         sources = []
         internet_context = ""
-        if use_internet:
+        if use_internet and text and len(text.strip()) > 2 and not text.startswith('🎤'):
             # Usar búsqueda unificada (Brave con API key o DuckDuckGo gratis)
             search_results = await search_internet(text, brave_api_key, user_id)
             if search_results["success"] and search_results["results"]:
