@@ -1088,15 +1088,35 @@ async def search_duckduckgo(query: str) -> Dict:
         print(f"DuckDuckGo Search error: {e}")
         return {"success": False, "error": str(e)}
 
-async def search_internet(query: str, brave_api_key: str = None) -> Dict:
+async def search_internet(query: str, brave_api_key: str = None, user_id: str = None) -> Dict:
     """Buscar en Internet - usa Brave si hay API key, sino DuckDuckGo gratis"""
     if brave_api_key:
         result = await search_brave(query, brave_api_key)
         if result["success"]:
+            # Save search history
+            if user_id:
+                await save_search_history(user_id, query, result)
             return result
     
     # Fallback a DuckDuckGo (gratis)
-    return await search_duckduckgo(query)
+    result = await search_duckduckgo(query)
+    if user_id and result.get("success"):
+        await save_search_history(user_id, query, result)
+    return result
+
+async def save_search_history(user_id: str, query: str, result: Dict):
+    """Guardar búsqueda en historial"""
+    try:
+        search_history = db["search_history"]
+        await search_history.insert_one({
+            "user_id": user_id,
+            "query": query,
+            "results_count": len(result.get("results", [])),
+            "sources": result.get("sources", [])[:3],
+            "timestamp": datetime.now().isoformat()
+        })
+    except Exception as e:
+        print(f"Error saving search history: {e}")
 
 async def get_user_settings(user_id: str) -> Dict:
     try:
@@ -1414,7 +1434,7 @@ ESTADO DEL SISTEMA TRIÁDICO:
         internet_context = ""
         if use_internet:
             # Usar búsqueda unificada (Brave con API key o DuckDuckGo gratis)
-            search_results = await search_internet(text, brave_api_key)
+            search_results = await search_internet(text, brave_api_key, user_id)
             if search_results["success"] and search_results["results"]:
                 internet_context = "\n\n🌐 INFORMACIÓN DE INTERNET (úsala en tu respuesta):\n"
                 for i, r in enumerate(search_results["results"], 1):
@@ -2576,6 +2596,34 @@ async def cleanup_expired_messages():
         result = await messages_collection.delete_many({
             "auto_destruct_at": {"$exists": True, "$lte": now}
         })
+        return {"success": True, "deleted": result.deleted_count}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
+# ============================================================================
+# SEARCH HISTORY ENDPOINTS
+# ============================================================================
+
+@app.get("/api/search-history/{user_id}")
+async def get_search_history(user_id: str):
+    """Obtener historial de búsquedas"""
+    try:
+        search_history = db["search_history"]
+        cursor = search_history.find(
+            {"user_id": user_id},
+            {"_id": 0}
+        ).sort("timestamp", -1).limit(50)
+        searches = await cursor.to_list(length=50)
+        return {"success": True, "searches": searches}
+    except Exception as e:
+        return {"success": False, "searches": []}
+
+@app.delete("/api/search-history/{user_id}")
+async def clear_search_history(user_id: str):
+    """Borrar historial de búsquedas"""
+    try:
+        search_history = db["search_history"]
+        result = await search_history.delete_many({"user_id": user_id})
         return {"success": True, "deleted": result.deleted_count}
     except Exception as e:
         return {"success": False, "error": str(e)}

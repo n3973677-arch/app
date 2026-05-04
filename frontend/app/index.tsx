@@ -36,6 +36,7 @@ import {
   decryptBase64,
   resetEncryption,
 } from '../utils/encryption';
+import { THEMES, Theme, loadTheme, saveTheme, getThemeById } from '../utils/themes';
 
 const BACKEND_URL = Constants.expoConfig?.extra?.EXPO_PUBLIC_BACKEND_URL || process.env.EXPO_PUBLIC_BACKEND_URL;
 const { width } = Dimensions.get('window');
@@ -176,9 +177,18 @@ export default function ChatScreen() {
   // Auto-destruct State
   const [autoDestructMinutes, setAutoDestructMinutes] = useState<number>(0);
 
+  // Theme State
+  const [currentTheme, setCurrentTheme] = useState<Theme>(THEMES[0]);
+  const [showThemeModal, setShowThemeModal] = useState(false);
+
+  // Search History State
+  const [searchHistory, setSearchHistory] = useState<any[]>([]);
+  const [showSearchHistory, setShowSearchHistory] = useState(false);
+
   // Check authentication on mount
   useEffect(() => {
     checkAuthentication();
+    loadSavedTheme();
   }, []);
 
   // Check encryption setup on mount
@@ -660,6 +670,46 @@ export default function ChatScreen() {
     }
     setShowReactionPicker(null);
   };
+
+  // Theme Functions
+  const loadSavedTheme = async () => {
+    const themeId = await loadTheme();
+    setCurrentTheme(getThemeById(themeId));
+  };
+
+  const changeTheme = async (themeId: string) => {
+    const theme = getThemeById(themeId);
+    setCurrentTheme(theme);
+    await saveTheme(themeId);
+    setShowThemeModal(false);
+  };
+
+  // Search History Functions
+  const loadSearchHistory = async () => {
+    try {
+      const response = await fetch(`${BACKEND_URL}/api/search-history/${userId}`);
+      const data = await response.json();
+      if (data.success) {
+        setSearchHistory(data.searches || []);
+      }
+    } catch (error) {
+      console.error('Error loading search history:', error);
+    }
+  };
+
+  // Offline Cache
+  const cacheMessages = async () => {
+    try {
+      await AsyncStorage.setItem('cached_messages', JSON.stringify(messages.slice(-30)));
+    } catch (e) {}
+  };
+
+  // Cache messages when they change
+  useEffect(() => {
+    if (messages.length > 0) {
+      cacheMessages();
+    }
+  }, [messages]);
 
   const checkEncryptionSetup = async () => {
     try {
@@ -1908,6 +1958,29 @@ export default function ChatScreen() {
                 style={styles.sidebarButton}
                 onPress={() => {
                   setShowSidebar(false);
+                  setShowThemeModal(true);
+                }}
+              >
+                <Ionicons name="color-palette" size={24} color={currentTheme.colors.primary} />
+                <Text style={styles.sidebarButtonText}>🎨 Temas ({currentTheme.name})</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sidebarButton}
+                onPress={() => {
+                  loadSearchHistory();
+                  setShowSidebar(false);
+                  setShowSearchHistory(true);
+                }}
+              >
+                <Ionicons name="search" size={24} color={COLORS.success} />
+                <Text style={styles.sidebarButtonText}>🔍 Historial Búsquedas</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.sidebarButton}
+                onPress={() => {
+                  setShowSidebar(false);
                   setShowPersonalityModal(true);
                 }}
               >
@@ -2005,6 +2078,88 @@ export default function ChatScreen() {
                 style={styles.closeButton}
                 onPress={() => setShowSidebar(false)}
               >
+                <Text style={styles.closeButtonText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Theme Picker Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showThemeModal}
+          onRequestClose={() => setShowThemeModal(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowThemeModal(false)}
+          >
+            <View style={styles.personalityModal}>
+              <Text style={styles.modalTitle}>🎨 Elige Tema</Text>
+              <ScrollView>
+                {THEMES.map((theme) => (
+                  <TouchableOpacity
+                    key={theme.id}
+                    style={[
+                      styles.personalityItem,
+                      currentTheme.id === theme.id && styles.personalityItemActive,
+                    ]}
+                    onPress={() => changeTheme(theme.id)}
+                  >
+                    <Text style={{ fontSize: 32, marginRight: 12 }}>{theme.emoji}</Text>
+                    <View style={styles.personalityItemInfo}>
+                      <Text style={styles.personalityItemName}>{theme.name}</Text>
+                      <View style={{ flexDirection: 'row', marginTop: 4 }}>
+                        <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: theme.colors.primary, marginRight: 4 }} />
+                        <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: theme.colors.accent, marginRight: 4 }} />
+                        <View style={{ width: 16, height: 16, borderRadius: 8, backgroundColor: theme.colors.background, marginRight: 4, borderWidth: 1, borderColor: '#444' }} />
+                      </View>
+                    </View>
+                    {currentTheme.id === theme.id && (
+                      <Ionicons name="checkmark-circle" size={24} color={COLORS.gold} />
+                    )}
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <TouchableOpacity style={styles.closeButton} onPress={() => setShowThemeModal(false)}>
+                <Text style={styles.closeButtonText}>Cerrar</Text>
+              </TouchableOpacity>
+            </View>
+          </TouchableOpacity>
+        </Modal>
+
+        {/* Search History Modal */}
+        <Modal
+          animationType="slide"
+          transparent={true}
+          visible={showSearchHistory}
+          onRequestClose={() => setShowSearchHistory(false)}
+        >
+          <TouchableOpacity
+            style={styles.modalOverlay}
+            activeOpacity={1}
+            onPress={() => setShowSearchHistory(false)}
+          >
+            <View style={styles.memoriesModal}>
+              <Text style={styles.modalTitle}>🔍 Historial de Búsquedas</Text>
+              <ScrollView style={styles.memoriesList}>
+                {searchHistory.length === 0 ? (
+                  <Text style={styles.noConversations}>No hay búsquedas guardadas. Activa Internet y envía un mensaje.</Text>
+                ) : (
+                  searchHistory.map((search, idx) => (
+                    <View key={idx} style={styles.memoryItem}>
+                      <Text style={styles.memoryCategory}>{search.timestamp?.slice(0, 10)}</Text>
+                      <Text style={styles.memoryFact}>🔍 {search.query}</Text>
+                      <Text style={{ fontSize: 11, color: COLORS.textSecondary, marginTop: 2 }}>
+                        {search.results_count} resultados
+                      </Text>
+                    </View>
+                  ))
+                )}
+              </ScrollView>
+              <TouchableOpacity style={styles.closeButton} onPress={() => setShowSearchHistory(false)}>
                 <Text style={styles.closeButtonText}>Cerrar</Text>
               </TouchableOpacity>
             </View>
