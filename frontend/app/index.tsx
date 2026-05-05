@@ -887,7 +887,7 @@ export default function ChatScreen() {
   const pickDocument = async () => {
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['application/pdf', 'text/plain', 'text/*'],
+        type: ['application/pdf', 'text/plain', 'text/*', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
         copyToCacheDirectory: true,
       });
 
@@ -895,18 +895,43 @@ export default function ChatScreen() {
         const asset = result.assets[0];
         setSelectedDocument(asset.name);
         
-        // For text files, read content
-        if (asset.mimeType?.includes('text') || asset.name.endsWith('.txt')) {
-          try {
-            const response = await fetch(asset.uri);
-            const text = await response.text();
+        try {
+          if (asset.mimeType?.includes('text') || asset.name.endsWith('.txt') || asset.name.endsWith('.md') || asset.name.endsWith('.csv')) {
+            // Archivos de texto: leer contenido directamente
+            const text = await FileSystem.readAsStringAsync(asset.uri, {
+              encoding: FileSystem.EncodingType.UTF8,
+            });
             setDocumentText(text);
-            Alert.alert('📄 Documento Cargado', `${asset.name}\n\nPuedes hacer preguntas sobre el documento.`);
-          } catch (e) {
-            Alert.alert('📄 Documento', `${asset.name} cargado.\nEscribe tu pregunta sobre el documento.`);
+            Alert.alert('📄 Documento Cargado', `${asset.name} (${text.length} caracteres)\n\nEscribe tu pregunta sobre el documento.`);
+          } else if (asset.name.endsWith('.pdf') || asset.mimeType?.includes('pdf')) {
+            // PDF: leer como base64 y enviar como imagen al Vision AI
+            const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+              encoding: FileSystem.EncodingType.Base64,
+            });
+            // Guardar como "imagen" para que el backend lo analice con Vision
+            setSelectedImage(base64);
+            setDocumentText('[PDF]');
+            Alert.alert('📄 PDF Cargado', `${asset.name}\n\nEl PDF se enviará a la IA para análisis visual. Escribe tu pregunta.`);
+          } else {
+            // Otros archivos: intentar leer como texto
+            const text = await FileSystem.readAsStringAsync(asset.uri, {
+              encoding: FileSystem.EncodingType.UTF8,
+            });
+            setDocumentText(text);
+            Alert.alert('📄 Archivo Cargado', `${asset.name}\n\nEscribe tu pregunta sobre el contenido.`);
           }
-        } else {
-          Alert.alert('📄 PDF Detectado', 'Los PDFs requieren procesamiento adicional. Por ahora, copia el texto del PDF y pégalo en el chat.');
+        } catch (readError) {
+          // Si no se puede leer como texto, intentar como base64 para Vision
+          try {
+            const base64 = await FileSystem.readAsStringAsync(asset.uri, {
+              encoding: FileSystem.EncodingType.Base64,
+            });
+            setSelectedImage(base64);
+            setDocumentText('[ARCHIVO BINARIO]');
+            Alert.alert('📄 Archivo Cargado', `${asset.name}\n\nSe enviará a la IA para análisis. Escribe tu pregunta.`);
+          } catch (e) {
+            Alert.alert('Error', 'No se pudo leer el archivo');
+          }
         }
       }
     } catch (error) {
