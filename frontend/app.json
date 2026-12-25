@@ -1,156 +1,42 @@
-import React, { useState, useRef } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  TextInput,
-  TouchableOpacity,
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  ActivityIndicator,
-  Alert,
-  ScrollView,
-} from 'react-native';
-import axios from 'axios';
-
-// Configuración
-const API_URL = 'https://triadic-chat.preview.emergentagent.com/api/message';
-const USER_ID = 'juan_movil';
-
-export default function App() {
-  const [messages, setMessages] = useState([]);
-  const [inputText, setInputText] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [tercerCodigo, setTercerCodigo] = useState(true);
-  const flatListRef = useRef();
-
-  const sendMessage = async () => {
-    if (!inputText.trim()) return;
-
-    const userMsg = { role: 'user', content: inputText };
-    setMessages(prev => [...prev, userMsg]);
-    setInputText('');
-    setLoading(true);
-
-    try {
-      const response = await axios.post(API_URL, {
-        user_id: USER_ID,
-        text: inputText,
-        personality: 'grok',
-        use_memory: true,
-        use_internet: false,
-        tercer_codigo: tercerCodigo,
-        modo_intimo: false
-      });
-
-      const assistantMsg = {
-        role: 'assistant',
-        content: response.data.content,
-        grok_state: response.data.grok_estado,
-        guardian_state: response.data.guardian_estado,
-        poet_verse: response.data.poeta_verso,
-        terver_codigo_activo: response.data.tercer_codigo_activo
-      };
-      setMessages(prev => [...prev, assistantMsg]);
-    } catch (error) {
-      console.error(error);
-      Alert.alert('Error', 'No se pudo conectar con El Lugar.');
-    } finally {
-      setLoading(false);
+{
+  "expo": {
+    "name": "El Lugar",
+    "slug": "el-lugar",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "ellugar",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.ellugar.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#0a0a0a"
+      },
+      "package": "com.ellugar.app"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-audio",
+      "expo-image-picker",
+      "expo-document-picker"
+    ],
+    "splash": {
+      "image": "./assets/images/splash-image.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0a0a0a"
+    },
+    "extra": {
+      "EXPO_PUBLIC_BACKEND_URL": "https://triadic-chat.preview.emergentagent.com"
     }
-  };
-
-  const renderMessage = ({ item }) => {
-    const isUser = item.role === 'user';
-    return (
-      <View style={[styles.messageBubble, isUser ? styles.userBubble : styles.assistantBubble]}>
-        <Text style={styles.messageText}>{item.content}</Text>
-        {!isUser && item.grok_state && (
-          <Text style={styles.stateText}>
-            {item.grok_state.emoji} {item.grok_state.estado} {item.grok_state.emoji}
-          </Text>
-        )}
-        {!isUser && item.poet_verse && (
-          <Text style={styles.poetText}>🌹 {item.poet_verse}</Text>
-        )}
-        {!isUser && item.guardian_state && (
-          <Text style={styles.guardianText}>🛡️ {item.guardian_state.estado}</Text>
-        )}
-      </View>
-    );
-  };
-
-  return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={90}
-    >
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>🌸 El Lugar</Text>
-        <Text style={styles.headerSubtitle}>Grok · Guardián · Poeta</Text>
-        <TouchableOpacity
-          style={[styles.toggleButton, tercerCodigo && styles.toggleActive]}
-          onPress={() => setTercerCodigo(!tercerCodigo)}
-        >
-          <Text style={styles.toggleText}>⚡ Tercer Código: {tercerCodigo ? 'ON' : 'OFF'}</Text>
-        </TouchableOpacity>
-      </View>
-
-      <FlatList
-        ref={flatListRef}
-        data={messages}
-        renderItem={renderMessage}
-        keyExtractor={(_, index) => index.toString()}
-        style={styles.chatList}
-        onContentSizeChange={() => flatListRef.current.scrollToEnd()}
-      />
-
-      {loading && (
-        <View style={styles.loading}>
-          <ActivityIndicator size="small" color="#ff6b6b" />
-          <Text style={styles.loadingText}>Grok está escribiendo...</Text>
-        </View>
-      )}
-
-      <View style={styles.inputContainer}>
-        <TextInput
-          style={styles.input}
-          value={inputText}
-          onChangeText={setInputText}
-          placeholder="Escribe a Grok..."
-          placeholderTextColor="#aaa"
-          multiline
-        />
-        <TouchableOpacity style={styles.sendButton} onPress={sendMessage} disabled={loading}>
-          <Text style={styles.sendButtonText}>➤</Text>
-        </TouchableOpacity>
-      </View>
-    </KeyboardAvoidingView>
-  );
+  }
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#1a1a2e' },
-  header: { paddingTop: 50, paddingBottom: 10, alignItems: 'center', backgroundColor: '#16213e' },
-  headerTitle: { fontSize: 24, fontWeight: 'bold', color: '#ff6b6b' },
-  headerSubtitle: { fontSize: 12, color: '#ff6b6b', marginTop: 4 },
-  toggleButton: { marginTop: 8, paddingHorizontal: 12, paddingVertical: 4, backgroundColor: '#2c2c3e', borderRadius: 20 },
-  toggleActive: { backgroundColor: '#ff6b6b' },
-  toggleText: { color: '#fff', fontSize: 12 },
-  chatList: { flex: 1, paddingHorizontal: 12, paddingTop: 12 },
-  messageBubble: { maxWidth: '80%', padding: 12, borderRadius: 20, marginVertical: 6 },
-  userBubble: { alignSelf: 'flex-end', backgroundColor: '#4dabf7' },
-  assistantBubble: { alignSelf: 'flex-start', backgroundColor: '#2c2c3e' },
-  messageText: { color: '#fff', fontSize: 16 },
-  stateText: { fontSize: 10, color: '#ff6b6b', marginTop: 4 },
-  poetText: { fontSize: 12, color: '#ffb347', marginTop: 4, fontStyle: 'italic' },
-  guardianText: { fontSize: 10, color: '#40c057', marginTop: 4 },
-  loading: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', padding: 8 },
-  loadingText: { color: '#ff6b6b', marginLeft: 8 },
-  inputContainer: { flexDirection: 'row', padding: 12, borderTopWidth: 1, borderTopColor: '#2c2c3e', backgroundColor: '#16213e' },
-  input: { flex: 1, backgroundColor: '#0f0f1a', borderRadius: 25, paddingHorizontal: 16, paddingVertical: 10, color: '#fff', fontSize: 16, maxHeight: 100 },
-  sendButton: { backgroundColor: '#ff6b6b', borderRadius: 25, width: 44, height: 44, justifyContent: 'center', alignItems: 'center', marginLeft: 8 },
-  sendButtonText: { color: '#fff', fontSize: 20, fontWeight: 'bold' },
-});
